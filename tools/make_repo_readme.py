@@ -1,0 +1,147 @@
+# WG-RL-13: 저장소 README를 엑셀 모델 리스트(docs/RL_Model_List.xlsx)에서 만든다.
+"""python tools/make_repo_readme.py [작업 폴더] [--repo WG-RL-01] [--excel docs/RL_Model_List.xlsx]
+
+원칙: README의 모델 정보(이름, 기준, 바뀐 것, 게임, 상태, WikiDocs·서적 위치)는 엑셀 '모델리스트'·'저장소' 시트의
+글자 그대로 옮긴다. 엑셀의 수식 칸은 읽지 않는다(Excel로 열어 저장하기 전에는 값이 없을 수 있으므로).
+의사코드는 저장소의 단일 파일 머리에서 그대로 가져온다(코드와 README가 어긋나지 않게).
+결과 표는 results/summary.csv(보고 시드 10~14)가 있을 때만 넣는다."""
+import argparse
+import csv
+import re
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+from openpyxl import load_workbook
+
+import model_text_en as EN_TXT
+
+ROOT = Path(__file__).resolve().parents[1]
+GAME_COLS = ["FrozenLake", "MountainCar", "MountainCarCont", "CartPole", "InvertedPendulum", "HalfCheetah", "Breakout"]
+FOLDER_OF = {"FrozenLake": ["FrozenLake", "FrozenLake8x8"], "MountainCar": ["MountainCar"],
+             "MountainCarCont": ["MountainCarContinuous"], "CartPole": ["CartPole"], "InvertedPendulum": ["InvertedPendulum"],
+             "HalfCheetah": ["HalfCheetah"], "Breakout": ["Breakout"]}
+
+
+def sheet_rows(ws):
+    rows = list(ws.iter_rows(values_only=True))
+    head = [str(h) if h is not None else "" for h in rows[0]]
+    return [dict(zip(head, r)) for r in rows[1:] if r and r[0]]
+
+
+def pseudocode_of(py: Path):
+    head = py.read_text(encoding="utf-8").split('"""', 2)[1]
+    block = head.split("Pseudocode", 1)[1]
+    lines = block.splitlines()
+    return lines[0].strip(" —"), "\n".join(lines[1:]).strip("\n")
+
+
+HANGUL = re.compile("[\uac00-\ud7a3]")
+
+
+def en(x):
+    """Excel 값을 README에 넣을 때 한글이 섞여 있으면 뺀다 (공개 README는 영어만)."""
+    x = "" if x is None else str(x)
+    return "" if HANGUL.search(x) else x
+
+
+def results_table(repo: Path):
+    f = repo / "results" / "summary.csv"
+    if not f.exists():
+        return ["No report-seed (10-14) results yet. The test procedure is in WG-RL-13 docs/PROCESS.md.", ""]
+    by = defaultdict(list)
+    for r in csv.DictReader(open(f, encoding="utf-8")):
+        by[r["name"]].append(r)
+    mean = lambda xs: sum(xs) / len(xs) if xs else None
+    out = ["| Run | Seeds | Solved | Mean solved episode | Final 100-episode mean | Other metrics (mean) |",
+           "|---|---|---|---|---|---|"]
+    for name, rs in sorted(by.items()):
+        judged = [r for r in rs if r["solved"] in ("True", "False")]
+        solved = [r for r in judged if r["solved"] == "True"]
+        ep = mean([float(r["solved_episode"]) for r in solved if r["solved_episode"]])
+        fm = mean([float(r["final_mean"]) for r in rs if r["final_mean"]])
+        other = []
+        for k in ("final_avg_reward", "final_pct_optimal", "final_rmse", "greedy_success_rate", "V_start", "plan_length"):
+            v = mean([float(r[k]) for r in rs if r.get(k)])
+            if v is not None:
+                other.append(f"{k} {v:.4g}")
+        out.append(f"| {name} | {len(rs)} | {f'{len(solved)}/{len(judged)}' if judged else '-'} | "
+                   f"{f'{ep:.0f}' if ep is not None else '-'} | {f'{fm:.3f}' if fm is not None else '-'} | {', '.join(other) or '-'} |")
+    return out + ["", "Source: results/summary.csv; curves: results/curves/", ""]
+
+
+def build(ws_dir: Path, excel: Path, repo_id: str):
+    wb = load_workbook(excel, data_only=False)
+    repos = {r["저장소"]: r for r in sheet_rows(wb["저장소"]) if str(r["저장소"]).startswith("WG-RL-")}
+    models = [m for m in sheet_rows(wb["모델리스트"]) if m.get("저장소") == repo_id]
+    info = repos[repo_id]
+    repo = ws_dir / f"{repo_id}_{info['이름']}"
+    files = defaultdict(list)
+    for p in sorted(repo.glob("*/*.py")):
+        files[p.stem.split("_", 1)[0]].append(p)
+    games = sorted({p.parent.name for ps in files.values() for p in ps})
+    L = [f"# {repo_id} {info['이름']}", "",
+         f"> Reinforcement-learning working group (Statera-Workshop) · Book: {en(info['서적 위치'])} · Environments: {', '.join(games) or '-'}", "",
+         f"{EN_TXT.REPO_EN[repo_id]}.", "",
+         "Model information in this README is generated from the working-group model list (Excel); "
+         "each pseudocode block is copied from the header of its code file.", "",
+         "## Models", "",
+         "| ID | Algorithm | Parent → change | Code (one file per environment) | Status | WikiDocs | Book |", "|---|---|---|---|---|---|---|"]
+    for m in models:
+        name, change = EN_TXT.EN[m["ID"]]
+        links = [f"[{p.parent.name}]({p.parent.name}/{p.name})" for p in files.get(m["ID"], [])]
+        plan = [g for g in GAME_COLS if m.get(g)] + ([en(m["기타 게임"])] if en(m.get("기타 게임")) else [])
+        code = "<br>".join(links) if links else "planned: " + (", ".join(plan) or "-")
+        status = EN_TXT.STATUS_EN.get(m["상태"], m["상태"])
+        L.append(f"| {m['ID']} | {name} | {en(m['기준(parent)']) or '-'} → {change} | {code} | {status} | "
+                 f"{en(m.get('WikiDocs 위치'))} | {en(m.get('서적 위치(v3)'))} |")
+    n_done = sum(1 for m in models if files.get(m["ID"]))
+    L += ["", f"{n_done} of {len(models)} models have code.", "",
+          "## Results (report seeds 10-14)", ""] + results_table(repo) + [
+          "## How to run (Windows 10, Anaconda Prompt)", "", "```",
+          "conda activate rl",
+          f"cd {repo.name}",
+          "python <Environment>\\<ID>_<Algorithm>.py --seed 10",
+          "```", "",
+          "Each run writes `runs/<Algorithm>_<Environment>/seed<k>/` (`summary.json`, a CSV log, `curve.png`). "
+          "A finished run is skipped when started again.", "",
+          "## Code conventions", "",
+          "- One file per algorithm and environment; no imports from other project modules.",
+          "- `# [PC] ...` comments inside `train()` are the matching pseudocode lines, in pseudocode order.",
+          "- Only `terminated` ends the bootstrap target; time-limit truncation (`truncated`) bootstraps. The seed is given at the first reset only.",
+          "- Judgment: 100-episode moving average of training returns >= the Gymnasium `reward_threshold` (FrozenLake uses `is_slippery=False`).",
+          "- The files are generated from shared blocks by `tools/build_single.py` in WG-RL-13; edit the generator, not the files.", "",
+          "## Pseudocode", "", "One indentation level = 4 spaces; ◀ marks a line changed relative to the parent algorithm.", ""]
+    for m in models:
+        if files.get(m["ID"]):
+            name, change = EN_TXT.EN[m["ID"]]
+            _, pc = pseudocode_of(files[m["ID"]][0])
+            L += [f"### {m['ID']} {name}", "", f"Parent: {en(m['기준(parent)']) or '-'} · Change: {change}", "", "```text", pc, "```", ""]
+    L += ["## Sources", "", "- Table of contents: WikiDocs 7888 (Deep Learning Bible, reinforcement learning)",
+          f"- Model list: {excel.name}", "", "## License", "", "MIT (see LICENSE).", ""]
+    text = "\n".join(L)
+    bad = [l for l in text.splitlines() if HANGUL.search(l)]
+    assert not bad, f"Korean text in README: {bad[:3]}"
+    repo.mkdir(exist_ok=True)
+    (repo / "README.md").write_text(text, encoding="utf-8")
+    return repo, len(models), n_done
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("ws", nargs="?", default=str(ROOT.parent))
+    ap.add_argument("--repo", default=None)
+    ap.add_argument("--excel", default=str(ROOT / "docs" / "RL_Model_List.xlsx"))
+    a = ap.parse_args()
+    wb = load_workbook(a.excel)
+    ids = [r["저장소"] for r in sheet_rows(wb["저장소"]) if str(r["저장소"]).startswith("WG-RL-")]
+    for rid in ([a.repo] if a.repo else ids):
+        if rid == "WG-RL-13":
+            continue
+        repo, n, done = build(Path(a.ws), Path(a.excel), rid)
+        repo.mkdir(exist_ok=True)
+        print(f"README {repo.name}: models={n} with_code={done}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

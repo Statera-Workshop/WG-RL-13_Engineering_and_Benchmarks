@@ -1,0 +1,19 @@
+# WG-RL 공통 Anaconda 환경 (Windows 10 / Linux 같은 판)
+# conda env create -f environment.yml   (이미 rl 환경이 있으면: conda env update -n rl -f environment.yml)
+name: rl
+channels:
+  - defaults
+dependencies:
+  - python=3.11
+  - pip
+  - pip:
+      - --extra-index-url https://download.pytorch.org/whl/cu126
+      - torch==2.14.0
+      - gymnasium[classic-control,mujoco]==1.3.0
+      - numpy
+      - pandas
+      - matplotlib
+      - pyyaml
+      - tensorboard
+      - pytest
+      - openpyxl

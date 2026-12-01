@@ -1,0 +1,1827 @@
+# WG-RL-13: 알고리즘 × 게임마다 한 파일 (워킹 그룹 저장소로 출력). 실행 파일은 다른 모듈을 import하지 않는다.
+"""python tools/build_single.py   →   single/<게임>/NN_<알고리즘>.py
+
+템플릿 문법
+  #@if <식> / #@elif <식> / #@else / #@endif   기능(feature)에 따라 줄을 넣거나 뺀다
+  # [PC:key] ...                               그 알고리즘 의사코드의 해당 줄 text로 바뀐다 → `# [PC] <의사코드 줄>`
+                                               (그 알고리즘 의사코드에 없는 key면 `# <원래 설명>`만 남김)
+  {SUP}                                        C51 계열이면 ", support"
+같은 코드 블록을 모든 파일이 공유하므로, 고칠 때는 이 생성기를 고치고 다시 만든다."""
+from __future__ import annotations
+
+import re
+import sys
+import textwrap
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]          # WG-RL-13 저장소
+WS = ROOT.parent                                    # 13개 저장소가 나란히 있는 작업 폴더
+sys.path.insert(0, str(ROOT / "tools" / "pseudocode"))
+sys.path.insert(0, str(ROOT / "tools"))
+from pc_plain import catalog, render   # noqa: E402
+from pc_wg02 import catalog as wg02_catalog   # noqa: E402
+import blocks_wg02 as BW                # noqa: E402
+import model_catalog as MC_            # noqa: E402
+
+ID_OF = {"Q-Network": "E01", "Deep SARSA (Q-Network SARSA)": "E02",
+         "Dynamics Model (1-step)": "W01", "Multi-step Prediction": "W02", "Model-based RL (random-shooting MPC)": "W03", "DQN NIPS2013": "E03", "DQN Nature2015": "E04", "Double DQN": "E05", "PER": "E07",
+         "Dueling DQN": "E06", "Noisy Net": "E09", "C51": "E10", "n-step DQN": "E08", "DQN + n-step + PER": "E15",
+         "Rainbow": "E14", "DQN + fD": "H16", "Rainbow + fD": "H17", "REINFORCE": "F01", "Actor-Critic": "F02",
+         "A2C": "F03", "PPO": "F08", "DDPG": "F09", "TD3": "F10", "SAC": "F12", "BC (Q-filter)": "H02",
+         "DDPG + PER": "F13", "DDPG + n-step": "F14", "DDPG + PER + n-step": "F15", "DDPGfD": "H14", "TD3fD": "H15"}
+REPO_DIR = {r[0]: f"{r[0]}_{r[1]}" for r in MC_.REPOS}
+
+
+def repo_dir_of(model_id):
+    return WS / REPO_DIR[MC_.repo_of(model_id)]
+
+GAMES = {
+    "fl": ("FrozenLake", "FrozenLake-v1", {"is_slippery": False}),
+    "cp": ("CartPole", "CartPole-v1", {}),
+    "ip": ("InvertedPendulum", "InvertedPendulum-v5", {}),
+    "hc": ("HalfCheetah", "HalfCheetah-v5", {}),
+    "acro": ("Acrobot", "Acrobot-v1", {}),
+    "pend": ("Pendulum", "Pendulum-v1", {}),
+    "taxi": ("Taxi", "Taxi-v4", {}),
+    "mc": ("MountainCar", "MountainCar-v0", {}),
+    "mcc": ("MountainCarContinuous", "MountainCarContinuous-v0", {}),
+}
+
+V = dict(family="value", replay=True, target=True, double=False, per=False, dueling=False,
+         noisy=False, c51=False, nstep=False, clip=False, dfd=False, bc=False, sarsa=False)
+O = dict(family="onpolicy", per=False, nstep=False, dfd=False, bc=False)
+A = dict(family="ac", algo="ddpg", per=False, nstep=False, bc=False, dfd=False)
+RB = dict(double=True, per=True, dueling=True, noisy=True, c51=True, nstep=True, clip=True)
+ALGOS = [   # (의사코드 이름, 파일 이름, 기능, 게임)
+    ("Q-Network", "Q_Network", dict(V, replay=False, target=False), ["fl", "mc", "cp"]),
+    ("Deep SARSA (Q-Network SARSA)", "Deep_SARSA", dict(V, replay=False, target=False, sarsa=True), ["fl", "mc", "cp"]),
+    ("DQN NIPS2013", "DQN_NIPS2013", dict(V, target=False), ["fl", "mc"]),
+    ("DQN Nature2015", "DQN_Nature2015", dict(V), ["fl", "mc"]),
+    ("Double DQN", "Double_DQN", dict(V, double=True), ["mc"]),
+    ("PER", "PER", dict(V, per=True), ["mc"]),
+    ("Dueling DQN", "Dueling_DQN", dict(V, dueling=True, clip=True), ["mc"]),
+    ("Noisy Net", "Noisy_Net", dict(V, noisy=True), ["mc"]),
+    ("C51", "C51", dict(V, c51=True), ["mc"]),
+    ("n-step DQN", "n_step_DQN", dict(V, nstep=True), ["mc"]),
+    ("DQN + n-step + PER", "DQN_n_step_PER", dict(V, nstep=True, per=True), ["mc"]),
+    ("Rainbow", "Rainbow", dict(V, **RB), ["mc"]),
+    ("DQN + fD", "DQN_fD", dict(V, nstep=True, per=True, dfd=True), ["mc"]),
+    ("Rainbow + fD", "Rainbow_fD", dict(V, dfd=True, **RB), ["mc"]),
+    ("REINFORCE", "REINFORCE", dict(O, mode="reinforce"), ["fl", "mc", "mcc"]),
+    ("Actor-Critic", "Actor_Critic", dict(O, mode="ac"), ["fl", "mc", "mcc"]),
+    ("A2C", "A2C", dict(O, mode="a2c"), ["fl", "mc", "mcc"]),
+    ("PPO", "PPO", dict(O, mode="ppo"), ["fl", "mc", "mcc"]),
+    ("DDPG", "DDPG", dict(A), ["mcc"]),
+    ("TD3", "TD3", dict(A, algo="td3"), ["mcc"]),
+    ("SAC", "SAC", dict(A, algo="sac"), ["mcc"]),
+    ("BC (Q-filter)", "BC_Q_filter", dict(A, bc=True), ["mcc"]),
+    ("DDPG + PER", "DDPG_PER", dict(A, per=True), ["mcc"]),
+    ("DDPG + n-step", "DDPG_n_step", dict(A, nstep=True), ["mcc"]),
+    ("DDPG + PER + n-step", "DDPG_PER_n_step", dict(A, per=True, nstep=True), ["mcc"]),
+    ("DDPGfD", "DDPGfD", dict(A, per=True, nstep=True, dfd=True), ["mcc"]),
+    ("TD3fD", "TD3fD", dict(A, algo="td3", per=True, nstep=True, dfd=True), ["mcc"]),
+    ("Dynamics Model (1-step)", "Dynamics_Model", dict(family="dyn", method="one", per=False, nstep=False, dfd=False, bc=False), ["hc"]),
+    ("Multi-step Prediction", "Multi_step_Prediction", dict(family="dyn", method="multi", per=False, nstep=False, dfd=False, bc=False), ["hc"]),
+    ("Model-based RL (random-shooting MPC)", "MPC_Random_Shooting", dict(family="mpc", per=False, nstep=False, dfd=False, bc=False), ["cp", "hc"]),
+]
+
+CFG = {
+    ("value", "fl"): dict(total_steps=100_000, warmup=2000, hidden=64, lr=1e-3, gamma=0.99, batch_size=64,
+                          buffer_size=100_000, target_update=250, eps_start=1.0, eps_end=0.05, eps_decay_steps=30_000,
+                          eval_interval=5000, eval_episodes=5),
+    ("value", "cp"): dict(total_steps=100_000, warmup=1000, hidden=128, lr=5e-4, gamma=0.99, batch_size=64,
+                          buffer_size=100_000, target_update=500, eps_start=1.0, eps_end=0.05, eps_decay_steps=20_000,
+                          eval_interval=5000, eval_episodes=5),
+    ("value", "mc"): dict(total_steps=500_000, warmup=2000, hidden=128, lr=5e-4, gamma=0.99, batch_size=128,
+                          buffer_size=100_000, target_update=500, eps_start=1.0, eps_end=0.05, eps_decay_steps=100_000,
+                          eval_interval=10_000, eval_episodes=10),
+    ("onpolicy", "fl"): dict(total_steps=200_000, hidden=64, lr_actor=1e-3, lr_critic=1e-3, gamma=0.99,
+                             entropy_weight=0.01, eval_interval=5000, eval_episodes=5),
+    ("onpolicy", "mc"): dict(total_steps=1_000_000, hidden=64, lr_actor=3e-4, lr_critic=1e-3, gamma=0.99,
+                             entropy_weight=0.01, eval_interval=20_000, eval_episodes=10),
+    ("onpolicy", "mcc"): dict(total_steps=1_000_000, hidden=64, lr_actor=3e-4, lr_critic=1e-3, gamma=0.99,
+                              entropy_weight=0.01, eval_interval=20_000, eval_episodes=10),
+    ("dyn", "hc"): dict(total_steps=50_000, hidden=256, lr=1e-3, epochs=20, batch_size=256, horizon=25, rollouts=20),
+    ("mpc", "cp"): dict(total_steps=10_000, prefill=1000, hidden=200, lr=1e-3, horizon=15, candidates=256, gamma=0.99,
+                        train_steps=300, train_every=500, batch_size=256),
+    ("mpc", "hc"): dict(total_steps=25_000, prefill=5000, hidden=200, lr=1e-3, horizon=15, candidates=512, gamma=0.99,
+                        train_steps=500, train_every=1000, batch_size=256),
+    ("ac", "mcc"): dict(total_steps=300_000, warmup=2000, hidden=256, lr_actor=3e-4, lr_critic=1e-3, gamma=0.99,
+                        tau=0.005, batch_size=256, buffer_size=100_000, eval_interval=10_000, eval_episodes=10),
+}
+EXTRA = {   # 기능별로 CFG에 더하는 값
+    "per": dict(per_alpha=0.6, per_beta0=0.4),
+    "nstep": dict(n_step=3),
+    "c51": dict(atoms=51, v_min=-100.0, v_max=0.0),
+    "dfd_value": dict(demo_episodes=10, demo_variant="x_start", pretrain_steps=1000, eps_demo=1.0,
+                      margin=0.8, lambda_e=1.0, l2=1e-5),
+    "dfd_ac": dict(demo_episodes=10, demo_variant="v_gt0", pretrain_steps=1000, eps_demo=1.0, l2=1e-4, lambda3=1.0),
+    "bc": dict(demo_episodes=10, demo_variant="v_gt0", lambda_pg=1e-3, lambda_bc=1.0, demo_batch=128),
+    "td3": dict(policy_delay=2, target_noise=0.2, target_noise_clip=0.5, explore_sigma=0.1),
+    "sac": dict(policy_delay=2, lr_alpha=3e-4),
+    "ddpg": dict(ou_theta=0.15, ou_sigma=0.2),
+    "a2c": dict(rollout_len=16),
+    "ppo_fl": dict(rollout_len=1024, epochs=10, minibatch=64, clip=0.2, gae_lambda=0.95),
+    "ppo": dict(rollout_len=2048, epochs=10, minibatch=64, clip=0.2, gae_lambda=0.95),
+}
+
+# ====================================================================== 블록
+HEADER = '''# -*- coding: utf-8 -*-
+"""{num}. {title}  ·  {game}   (단일 파일: 다른 모듈을 import하지 않음)
+
+계보     : {parent}  →  {title}
+바뀐 것   : {change}
+게임     : {env_id} {kwargs}
+실행     : python {fname} --seed 10          (결과: runs/{run}/seed<k>/)
+읽는 법  : train() 안의 `# [PC] ...` 주석은 아래 의사코드의 같은 줄이다. 의사코드 순서대로 내려간다.
+           train() 앞: 공통 도구 → replay memory → 신경망 정의.{update_note}
+규칙     : 학습 목표에는 terminated만 종료로 쓰고 시간 절단(truncated)은 bootstrap한다.
+           시드는 첫 reset에만 준다. 판정 = 학습 episode 100개 이동 평균 >= reward_threshold.
+생성     : tools/build_single.py   (이 파일을 직접 고치지 말고 생성기를 고친 뒤 다시 만든다)
+
+Pseudocode — {title}   (◀ = 기준 알고리즘 대비 바뀐 줄, 들여쓰기 1단계 = 공백 4칸)
+{pseudocode}
+"""
+'''
+
+IMPORTS = '''
+import argparse
+import csv
+import itertools
+import json
+import os
+import random
+import time
+from collections import deque
+
+import gymnasium as gym
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+import torch.optim as optim
+#@if family == "onpolicy"
+from torch.distributions import Categorical, Normal
+#@endif
+'''
+
+UTILS = '''
+
+# ======================================================================
+# 공통 도구 (의사코드 밖): 환경, 시드, 장치, 성공 판정, 관측 인코더, 기록·판정
+# ======================================================================
+def make_env():
+    return gym.make(ENV_ID, **ENV_KWARGS)
+
+
+def seed_everything(seed):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+
+def pick_device(prefer):
+    """cuda를 요청했는데 없으면 조용히 CPU로 바꾸지 않고 멈춘다."""
+    if prefer == "auto":
+        prefer = "cuda" if torch.cuda.is_available() else "cpu"
+    if prefer.startswith("cuda") and not torch.cuda.is_available():
+        raise SystemExit("device=cuda was requested but CUDA is not available")
+    return torch.device(prefer)
+
+
+def is_success(terminated, reward):
+#@if game in ("fl", "fl8")
+    """FrozenLake: 구멍에 빠져도 terminated이므로 보상 > 0(목표 도착)일 때만 성공."""
+    return bool(terminated and reward > 0)
+#@elif game in ("cp", "ip")
+    """CartPole·InvertedPendulum: 쓰러지면 terminated → 시간 끝까지 버티면(terminated 아님) 성공."""
+    return not bool(terminated)
+#@elif game in ("pend", "hc")
+    """Pendulum·HalfCheetah: 종료 상태가 없어 성공 개념 없음 (판정은 반환 기준값으로만)."""
+    return False
+#@else
+    """MountainCar·Acrobot·Taxi: 목표 도달 = terminated."""
+    return bool(terminated)
+#@endif
+
+
+#@if family not in ("dyn", "mpc")
+class ObsEncoder(nn.Module):
+#@if game in ("fl", "fl8", "taxi")
+    """이산 관측(칸 번호) → one-hot 벡터."""
+
+    def __init__(self, space):
+        super().__init__()
+        self.n = int(space.n)
+        self.out_dim = self.n
+
+    def forward(self, x):
+        return F.one_hot(x.long().view(-1), self.n).float()
+#@else
+    """연속 관측 → observation_space의 low/high로 [-1, 1] 정규화. 범위가 ±∞인 차원은 그대로 둔다."""
+
+    def __init__(self, space):
+        super().__init__()
+        low = torch.as_tensor(space.low, dtype=torch.float32)
+        high = torch.as_tensor(space.high, dtype=torch.float32)
+        finite = torch.isfinite(low) & torch.isfinite(high)
+        self.register_buffer("center", torch.where(finite, (high + low) / 2, torch.zeros_like(low)))
+        self.register_buffer("scale", torch.where(finite, (high - low) / 2, torch.ones_like(low)))
+        self.out_dim = int(space.shape[0])
+
+    def forward(self, x):
+        return (x.float() - self.center) / self.scale
+#@endif
+#@endif
+
+
+def to_t(x, device, dtype=torch.float32):
+    return torch.as_tensor(np.asarray(x), dtype=dtype, device=device)
+#@if family == "dyn"
+
+
+def finish(out_dir, summary):
+    """의사코드 밖: 에피소드 판정이 없는 실행의 결과 저장."""
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, "summary.json"), "w", encoding="utf-8") as f:
+        json.dump(summary, f, ensure_ascii=False, indent=2)
+    print("[done] " + ", ".join(f"{k}={v}" for k, v in summary.items() if not isinstance(v, (list, dict))), flush=True)
+    print("RL_RUN_END status=ok", flush=True)
+#@endif
+
+
+class Recorder:
+    """train.csv / eval.csv / summary.json / curve.png. 판정은 학습 episode 이동 평균."""
+
+    def __init__(self, out_dir, name, seed, window=100):
+        os.makedirs(out_dir, exist_ok=True)
+        self.out_dir, self.name, self.seed, self.window = out_dir, name, seed, window
+        self.threshold = gym.spec(ENV_ID).reward_threshold
+        self.returns, self.evals = [], []
+        self.solved_episode = self.solved_step = self.first_success_step = None
+        self.t0 = time.time()
+        self.f_train = open(os.path.join(out_dir, "train.csv"), "w", newline="", encoding="utf-8")
+        self.w_train = csv.writer(self.f_train)
+        self.w_train.writerow(["step", "episode", "return", "length", "success", "ma"])
+        print(f"[run] {name} env={ENV_ID} {ENV_KWARGS} seed={seed} threshold={self.threshold} out={out_dir}", flush=True)
+
+    def episode(self, step, ret, length, success):
+        self.returns.append(ret)
+        ep = len(self.returns) - 1
+        if success and self.first_success_step is None:
+            self.first_success_step = step
+        ma = float(np.mean(self.returns[-self.window:])) if len(self.returns) >= self.window else None
+        if ma is not None and self.threshold is not None and self.solved_episode is None and ma >= self.threshold:
+            self.solved_episode, self.solved_step = ep, step
+        self.w_train.writerow([step, ep, round(ret, 4), length, int(success), "" if ma is None else round(ma, 4)])
+        if ep % 100 == 0:
+            self.f_train.flush()
+            print(f"[ep {ep}] step={step} return={ret:.2f} ma={ma} solved={self.solved_episode}", flush=True)
+
+    def evaluate(self, act_greedy, step, n_episodes):
+        env = make_env()
+        rets, succ = [], 0
+        for k in range(n_episodes):
+            s, _ = env.reset(seed=self.seed + 10_000 + k)
+            ret = 0.0
+            while True:
+                s, r, terminated, truncated, _ = env.step(act_greedy(s))
+                ret += float(r)
+                if terminated or truncated:
+                    succ += int(is_success(terminated, r))
+                    break
+            rets.append(ret)
+        self.evals.append((step, float(np.mean(rets)), succ / n_episodes))
+        env.close()
+
+    def close(self):
+        self.f_train.close()
+        with open(os.path.join(self.out_dir, "eval.csv"), "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(["step", "eval_return_mean", "eval_success_rate"])
+            w.writerows(self.evals)
+        r = np.asarray(self.returns, dtype=float)
+        last = r[-self.window:] if len(r) else np.zeros(1)
+        summary = dict(name=self.name, env=ENV_ID, env_kwargs=ENV_KWARGS, seed=self.seed, threshold=self.threshold,
+                       episodes=len(r), solved=self.solved_episode is not None, solved_episode=self.solved_episode,
+                       solved_step=self.solved_step, first_success_step=self.first_success_step,
+                       final_mean=float(last.mean()), final_std=float(last.std()),
+                       eval_last=self.evals[-1] if self.evals else None, wall_sec=round(time.time() - self.t0, 1))
+        with open(os.path.join(self.out_dir, "summary.json"), "w", encoding="utf-8") as f:
+            json.dump(summary, f, ensure_ascii=False, indent=2)
+        try:
+            import matplotlib
+            matplotlib.use("Agg")
+            import matplotlib.pyplot as plt
+            fig, ax = plt.subplots(1, 2, figsize=(12, 4))
+            ax[0].plot(r, alpha=0.3, label="return")
+            if len(r) >= self.window:
+                ax[0].plot(np.arange(self.window - 1, len(r)), np.convolve(r, np.ones(self.window) / self.window, "valid"), label="ma100")
+            if self.threshold is not None:
+                ax[0].axhline(self.threshold, color="k", ls="--", lw=0.8)
+            ax[0].set_title(f"{self.name} seed{self.seed}")
+            ax[0].legend()
+            if self.evals:
+                e = np.asarray(self.evals)
+                ax[1].plot(e[:, 0], e[:, 1], label="greedy eval return")
+                ax[1].legend()
+            fig.tight_layout()
+            fig.savefig(os.path.join(self.out_dir, "curve.png"), dpi=100)
+            plt.close(fig)
+        except Exception as ex:
+            print(f"[plot] skipped: {ex}")
+        print(f"[done] solved={summary['solved']} solved_episode={self.solved_episode} "
+              f"final_mean={summary['final_mean']:.3f} wall={summary['wall_sec']}s", flush=True)
+        print("RL_RUN_END status=ok", flush=True)
+'''
+
+BUFFERS = '''
+
+# ======================================================================
+# Replay memory D  (terminated만 종료로 저장, disc = γ^k = bootstrap 할인)
+# ======================================================================
+class ReplayBuffer:
+    def __init__(self, obs_space, act_shape, act_dtype, size, gamma, seed):
+#@if game in ("fl", "fl8", "taxi")
+        obs_shape, obs_dtype = (), np.int64
+#@else
+        obs_shape, obs_dtype = obs_space.shape, np.float32
+#@endif
+        self.obs = np.zeros((size, *obs_shape), dtype=obs_dtype)
+        self.next_obs = np.zeros((size, *obs_shape), dtype=obs_dtype)
+        self.act = np.zeros((size, *act_shape), dtype=act_dtype)
+        self.rew = np.zeros(size, dtype=np.float32)
+        self.done = np.zeros(size, dtype=np.float32)
+        self.disc = np.full(size, gamma, dtype=np.float32)
+        self.demo = np.zeros(size, dtype=bool)
+        self.max_size, self.ptr, self.size, self.n_demo = size, 0, 0, 0
+        self.rng = np.random.default_rng(seed)
+
+    def store(self, obs, act, rew, next_obs, done, disc, demo=False):
+        if demo:                                  # 시연은 앞쪽 [0, n_demo)에 영구 보관
+            i = self.n_demo
+            self.n_demo += 1
+            self.ptr = self.n_demo
+        else:
+            i = self.ptr
+            self.ptr = self.ptr + 1 if self.ptr + 1 < self.max_size else self.n_demo
+        self.obs[i], self.act[i], self.rew[i] = obs, act, rew
+        self.next_obs[i], self.done[i], self.disc[i], self.demo[i] = next_obs, done, disc, demo
+        self.size = min(self.size + 1, self.max_size)
+        self._on_store(i)
+
+    def _on_store(self, i):
+        pass
+
+    def _batch(self, idx):
+        return dict(obs=self.obs[idx], act=self.act[idx], rew=self.rew[idx], next_obs=self.next_obs[idx],
+                    done=self.done[idx], disc=self.disc[idx], demo=self.demo[idx], idx=idx,
+                    weights=np.ones(len(idx), dtype=np.float32))
+
+    def sample(self, batch_size, beta=None):
+        return self._batch(self.rng.integers(0, self.size, size=batch_size))
+
+    def __len__(self):
+        return self.size
+#@if per
+
+
+class PrioritizedReplayBuffer(ReplayBuffer):
+    """비례 우선순위 P(j) = p_j^α / Σ_i p_i^α (sum/min tree). 새 transition은 p_max."""
+
+    def __init__(self, *args, alpha=0.6, eps_prior=1e-6, eps_demo=0.0):
+        super().__init__(*args)
+        self.alpha, self.eps_prior, self.eps_demo, self.max_prio = alpha, eps_prior, eps_demo, 1.0
+        self.tn = 1
+        while self.tn < self.max_size:
+            self.tn *= 2
+        self.sum_tree = np.zeros(2 * self.tn)
+        self.min_tree = np.full(2 * self.tn, np.inf)
+
+    def _set(self, i, value):
+        j = i + self.tn
+        self.sum_tree[j] = self.min_tree[j] = value
+        j //= 2
+        while j >= 1:
+            self.sum_tree[j] = self.sum_tree[2 * j] + self.sum_tree[2 * j + 1]
+            self.min_tree[j] = min(self.min_tree[2 * j], self.min_tree[2 * j + 1])
+            j //= 2
+
+    def _on_store(self, i):
+        self._set(i, self.max_prio ** self.alpha)
+
+    def _find(self, mass):
+        j = 1
+        while j < self.tn:
+            if mass <= self.sum_tree[2 * j]:
+                j = 2 * j
+            else:
+                mass -= self.sum_tree[2 * j]
+                j = 2 * j + 1
+        return min(j - self.tn, self.size - 1)
+
+    def sample(self, batch_size, beta=0.4):
+        total = self.sum_tree[1]
+        seg = total / batch_size
+        idx = np.array([self._find((k + self.rng.random()) * seg) for k in range(batch_size)])
+        p = self.sum_tree[idx + self.tn] / total
+        p_min = self.min_tree[1] / total
+        out = self._batch(idx)
+        out["weights"] = ((p * self.size) ** (-beta) / (p_min * self.size) ** (-beta)).astype(np.float32)
+        return out
+
+    def update_priorities(self, idx, prios):
+        prios = np.asarray(prios, dtype=np.float64) + self.eps_prior + self.eps_demo * self.demo[idx]
+        for i, p in zip(idx, prios):
+            self._set(int(i), float(p) ** self.alpha)
+        self.max_prio = max(self.max_prio, float(prios.max()))
+#@endif
+#@if nstep
+
+
+def pop_n_step(n_deque, n_step, gamma, flush):
+    """n-step deque에서 (s_t, a_t, G_t, s_{t+k}, d_{t+k}, γ^k)를 꺼낸다.
+    flush=True(episode 끝: 종료든 절단이든)면 남은 꼬리를 모두 꺼내 다음 episode와 섞이지 않게 한다."""
+    def make():
+        G, k = 0.0, 0
+        for (_, _, r, s2, d) in n_deque:
+            G += (gamma ** k) * r
+            k += 1
+            last_s2, last_d = s2, d
+            if d or k >= n_step:
+                break
+        return n_deque[0][0], n_deque[0][1], G, last_s2, last_d, gamma ** k
+    out = []
+    if len(n_deque) >= n_step:
+        out.append(make())
+        n_deque.popleft()
+    while flush and n_deque:
+        out.append(make())
+        n_deque.popleft()
+    return out
+#@endif
+'''
+
+DEMO = '''
+#@if dfd or bc
+
+
+def generate_demo(n_episodes, seed, variant):
+    """MountainCar 규칙 정책: 속도 방향으로 최대 가속. rl01 측정 평균: 이산 x_start −113.2, 연속 v_gt0 92.0."""
+    env = make_env()
+    demos = []
+    for k in range(n_episodes):
+        s, _ = env.reset(seed=seed + 20_000 + k)
+        while True:
+            x, v = float(s[0]), float(s[1])
+            if variant == "x_start" and v == 0.0:
+                right = x < -np.pi / 6               # 정지 상태면 골짜기 바닥 기준으로 방향
+            elif variant in ("x_start", "v_gt0"):
+                right = v > 0
+            else:
+                right = v >= 0
+#@if family == "value"
+            a = 2 if right else 0                    # 0 왼쪽, 1 가만히, 2 오른쪽
+#@else
+            a = np.array([1.0 if right else -1.0], dtype=np.float32)
+#@endif
+            s2, r, terminated, truncated, _ = env.step(a)
+            demos.append((s, a, float(r), s2, float(terminated), terminated or truncated))
+            s = s2
+            if terminated or truncated:
+                break
+    env.close()
+    return demos
+#@endif
+'''
+
+# ---------------------------------------------------------------------- 가치 기반
+VALUE_NETS = '''
+
+# ======================================================================
+# 신경망 정의 (의사코드 Input)
+# ======================================================================
+#@if noisy
+class NoisyLinear(nn.Module):
+    """Factorized Gaussian NoisyNet 층: w = μ_w + σ_w · ε_w."""
+
+    def __init__(self, in_f, out_f, std_init=0.5):
+        super().__init__()
+        self.in_f, self.out_f = in_f, out_f
+        self.w_mu = nn.Parameter(torch.empty(out_f, in_f))
+        self.w_sigma = nn.Parameter(torch.full((out_f, in_f), std_init / in_f ** 0.5))
+        self.b_mu = nn.Parameter(torch.empty(out_f))
+        self.b_sigma = nn.Parameter(torch.full((out_f,), std_init / out_f ** 0.5))
+        self.register_buffer("w_eps", torch.zeros(out_f, in_f))
+        self.register_buffer("b_eps", torch.zeros(out_f))
+        bound = 1 / in_f ** 0.5
+        self.w_mu.data.uniform_(-bound, bound)
+        self.b_mu.data.uniform_(-bound, bound)
+        self.reset_noise()
+
+    @staticmethod
+    def _f(n):
+        x = torch.randn(n)
+        return x.sign() * x.abs().sqrt()
+
+    def reset_noise(self):
+        e_in, e_out = self._f(self.in_f), self._f(self.out_f)
+        self.w_eps.copy_(torch.outer(e_out, e_in))
+        self.b_eps.copy_(e_out)
+
+    def forward(self, x):
+        return F.linear(x, self.w_mu + self.w_sigma * self.w_eps, self.b_mu + self.b_sigma * self.b_eps)
+
+
+#@endif
+class QNet(nn.Module):
+#@if dueling
+    """Dueling: Q(s, a) = V(s) + A(s, a) − mean_a A(s, a). 출력 (batch, 행동, atom)."""
+#@else
+    """Q(s, a; θ). 출력 (batch, 행동, atom) — atom = 1이면 스칼라 Q."""
+#@endif
+
+    def __init__(self, obs_space, n_actions, hidden, atoms=1):
+        super().__init__()
+#@if noisy
+        Linear = NoisyLinear
+#@else
+        Linear = nn.Linear
+#@endif
+        self.enc = ObsEncoder(obs_space)
+        self.n_actions, self.atoms = n_actions, atoms
+        self.feature = nn.Sequential(nn.Linear(self.enc.out_dim, hidden), nn.ReLU())
+#@if dueling
+        self.value = nn.Sequential(Linear(hidden, hidden), nn.ReLU(), Linear(hidden, atoms))
+        self.advantage = nn.Sequential(Linear(hidden, hidden), nn.ReLU(), Linear(hidden, n_actions * atoms))
+#@else
+        self.head = nn.Sequential(Linear(hidden, hidden), nn.ReLU(), Linear(hidden, n_actions * atoms))
+#@endif
+
+    def forward(self, x):
+        f = self.feature(self.enc(x))
+#@if dueling
+        v = self.value(f).view(-1, 1, self.atoms)
+        a = self.advantage(f).view(-1, self.n_actions, self.atoms)
+        return v + a - a.mean(dim=1, keepdim=True)
+#@else
+        return self.head(f).view(-1, self.n_actions, self.atoms)
+#@endif
+#@if noisy
+
+    def reset_noise(self):
+        for m in self.modules():
+            if isinstance(m, NoisyLinear):
+                m.reset_noise()
+#@endif
+
+
+#@if c51
+def q_values(net, x, support):
+    """C51: Q(s, a) = Σ_i z_i p_i(s, a)."""
+    return (F.softmax(net(x), dim=-1) * support).sum(-1)
+#@else
+def q_values(net, x):
+    return net(x).squeeze(-1)
+#@endif
+'''
+
+# 갱신 블록 (들여쓰기 0 기준). inline 또는 update_step() 안에 넣는다.
+VALUE_UPDATE = '''#@if replay
+#@if per
+# [PC:sample] prioritized sampling
+batch = memory.sample(batch_size, beta)
+# [PC:is_weights] IS weights
+w = to_t(batch["weights"], device)
+#@else
+# [PC:sample] uniform sampling
+batch = memory.sample(batch_size)
+#@endif
+#@endif
+sb, s2b = to_t(batch["obs"], device), to_t(batch["next_obs"], device)
+ab = to_t(batch["act"], device, torch.long)
+rb, db, discb = to_t(batch["rew"], device), to_t(batch["done"], device), to_t(batch["disc"], device)
+# [PC:targets] targets
+with torch.no_grad():
+#@if target
+    q_boot = q_targ
+#@else
+    q_boot = q                                    # target network 없음: 같은 네트워크로 bootstrap
+#@endif
+#@if sarsa
+    a_next_b = to_t(batch["next_act"], device, torch.long)  # SARSA: 실제로 고른 다음 행동
+#@elif double
+    a_star = q_values(q, s2b{SUP}).argmax(1)                # Double: 행동 선택은 online θ
+#@else
+    a_star = q_values(q_boot, s2b{SUP}).argmax(1)
+#@endif
+#@if c51
+    p_next = F.softmax(q_boot(s2b), dim=-1)[torch.arange(len(a_star)), a_star]
+    tz = (rb[:, None] + (discb * (1 - db))[:, None] * support).clamp(v_min, v_max)
+    b = (tz - v_min) / delta_z
+    lo, hi = b.floor().long(), b.ceil().long()
+    lo[(hi > 0) & (lo == hi)] -= 1
+    hi[(lo < atoms - 1) & (lo == hi)] += 1
+    m = torch.zeros_like(p_next)
+    m.scatter_add_(1, lo, p_next * (hi.float() - b))
+    m.scatter_add_(1, hi, p_next * (b - lo.float()))
+log_p = F.log_softmax(q(sb), dim=-1)[torch.arange(len(ab)), ab]
+elementwise = -(m * log_p).sum(1)                 # cross-entropy
+#@else
+#@if sarsa
+    y = rb + discb * (1 - db) * q_values(q_boot, s2b).gather(1, a_next_b[:, None]).squeeze(1)
+#@else
+    y = rb + discb * (1 - db) * q_values(q_boot, s2b).gather(1, a_star[:, None]).squeeze(1)
+#@endif
+q_sa = q_values(q, sb).gather(1, ab[:, None]).squeeze(1)
+elementwise = F.smooth_l1_loss(q_sa, y, reduction="none")
+#@endif
+#@if per
+loss = (w * elementwise).mean()
+#@else
+loss = elementwise.mean()
+#@endif
+#@if dfd
+q_all = q_values(q, sb{SUP})                       # J_E: 시연 표본에만 large-margin 지도 손실
+margin = cfg["margin"] * (1.0 - F.one_hot(ab, n_actions).float())
+j_e = ((q_all + margin).max(1).values - q_all.gather(1, ab[:, None]).squeeze(1)) * to_t(batch["demo"], device)
+loss = loss + cfg["lambda_e"] * j_e.mean()        # λ_2 ‖θ‖²는 optimizer weight_decay
+#@endif
+# [PC:reset_grad] reset gradient
+optimizer.zero_grad()
+# [PC:grad_step] gradient step
+loss.backward()
+#@if clip
+nn.utils.clip_grad_norm_(q.parameters(), 10.0)
+#@endif
+optimizer.step()
+#@if per
+# [PC:update_prio] priorities
+memory.update_priorities(batch["idx"], elementwise.detach().cpu().numpy())
+#@endif
+#@if noisy
+# [PC:reset_noise] resample noise
+q.reset_noise()
+q_targ.reset_noise()
+#@endif
+update_cnt += 1
+#@if target
+# [PC:if_target] hard update period
+if update_cnt % policy_update_freq == 0:
+    # [PC:target_update] hard target update
+    q_targ.load_state_dict(q.state_dict())
+#@endif
+'''
+
+
+def ind(text, n):
+    return textwrap.indent(text, " " * n, lambda line: True)
+
+
+VALUE_TRAIN_HEAD = '''
+
+# ======================================================================
+# train(): 의사코드 순서
+# ======================================================================
+def train(seed, total_steps, out_dir, device, name):
+    cfg = CFG
+    seed_everything(seed)
+    env = make_env()
+    env.action_space.seed(seed)
+    device = pick_device(device)
+    rec = Recorder(out_dir, name, seed)
+    n_actions = env.action_space.n
+
+    # [PC:input] Q-network
+#@if c51
+    atoms, v_min, v_max = cfg["atoms"], cfg["v_min"], cfg["v_max"]
+    support = torch.linspace(v_min, v_max, atoms, device=device)
+    delta_z = (v_max - v_min) / (atoms - 1)
+    q = QNet(env.observation_space, n_actions, cfg["hidden"], atoms).to(device)
+#@else
+    q = QNet(env.observation_space, n_actions, cfg["hidden"]).to(device)
+#@endif
+#@if target
+    # [PC:target] target network
+#@if c51
+    q_targ = QNet(env.observation_space, n_actions, cfg["hidden"], atoms).to(device)
+#@else
+    q_targ = QNet(env.observation_space, n_actions, cfg["hidden"]).to(device)
+#@endif
+    q_targ.load_state_dict(q.state_dict())
+#@endif
+    # [PC:params] parameters
+#@if dfd
+    optimizer = optim.Adam(q.parameters(), lr=cfg["lr"], weight_decay=cfg["l2"])     # λ_2 ‖θ‖²
+#@else
+    optimizer = optim.Adam(q.parameters(), lr=cfg["lr"])
+#@endif
+#@if replay
+    gamma, batch_size, warmup = cfg["gamma"], cfg["batch_size"], cfg["warmup"]
+#@else
+    gamma = cfg["gamma"]
+#@endif
+#@if per
+    beta = cfg["per_beta0"]
+#@endif
+#@if nstep
+    n_step = cfg["n_step"]
+#@endif
+#@if replay
+    # [PC:memory] replay memory
+#@if per
+    memory = PrioritizedReplayBuffer(env.observation_space, (), np.int64, cfg["buffer_size"], gamma, seed,
+#@if dfd
+                                     alpha=cfg["per_alpha"], eps_demo=cfg["eps_demo"])
+#@else
+                                     alpha=cfg["per_alpha"])
+#@endif
+#@else
+    memory = ReplayBuffer(env.observation_space, (), np.int64, cfg["buffer_size"], gamma, seed)
+#@endif
+#@endif
+#@if dfd
+    # [PC:demo_store] demonstrations at the front of D
+    demo_deque = deque()
+    for (o, a_, r_, o2, d_, end) in generate_demo(cfg["demo_episodes"], seed, cfg["demo_variant"]):
+        demo_deque.append((o, a_, r_, o2, d_))
+        for (oo, aa, G, oo2, dd, disc) in pop_n_step(demo_deque, n_step, gamma, flush=end):
+            memory.store(oo, aa, G, oo2, dd, disc, demo=True)
+#@endif
+    # [PC:counters] counters
+    total_step, update_cnt = 0, 0
+#@if target
+    policy_update_freq = cfg["target_update"]
+#@endif
+    # [PC:trial] episode length
+    T = env.spec.max_episode_steps
+#@if not noisy
+    # [PC:eps] epsilon schedule
+    eps_start, eps_end, eps_decay = cfg["eps_start"], cfg["eps_end"], cfg["eps_decay_steps"]
+    epsilon = eps_start
+#@endif
+#@if nstep
+    # [PC:n_mem] n-step deque
+    n_deque = deque()
+#@endif
+
+    @torch.no_grad()
+    def act_greedy(s_obs):
+        return int(q_values(q, to_t([s_obs], device){SUP}).argmax(1).item())
+'''
+
+VALUE_FN = '''
+    def update_step(beta):
+        """minibatch 갱신 블록 (아래 for j 와 pretrain에서 호출)."""
+        nonlocal update_cnt
+{block}
+    # [PC:pretrain] pretrain on demonstrations
+    for _ in range(cfg["pretrain_steps"]):
+        update_step(cfg["per_beta0"])
+'''
+
+VALUE_LOOP = '''
+    next_eval = cfg["eval_interval"]
+    # [PC:ep_loop] episode loop (M: step 예산이 다할 때까지)
+    for episode in itertools.count(1):
+        if total_step >= total_steps:
+            break
+        # [PC:done_false] done flag
+        done, ep_return, ep_len = False, 0.0, 0
+#@if sarsa
+        a_next = None
+#@endif
+        # [PC:reset] reset
+        s, _ = env.reset(seed=seed) if episode == 1 else env.reset()
+        # [PC:t_loop] step loop
+        for t in range(1, T + 1):
+            # [PC:select] action selection
+#@if sarsa
+            if a_next is not None:
+                a = a_next
+            else:
+                a = env.action_space.sample() if random.random() < epsilon else act_greedy(s)
+#@elif noisy
+            a = env.action_space.sample() if total_step < warmup else act_greedy(s)
+#@elif replay
+            if total_step < warmup or random.random() < epsilon:     # warm-up 동안은 무작위
+                a = env.action_space.sample()
+            else:
+                a = act_greedy(s)
+#@else
+            a = env.action_space.sample() if random.random() < epsilon else act_greedy(s)
+#@endif
+            # [PC:execute] execute
+            s2, r, terminated, truncated, _ = env.step(a)
+            # [PC:observe] observe
+            d = float(terminated)
+            done = terminated or truncated
+            total_step += 1
+            ep_return += float(r)
+            ep_len += 1
+#@if replay
+#@if nstep
+            # [PC:store] n-step store
+            n_deque.append((s, a, float(r), s2, d))
+            for (o, aa, G, o2, dd, disc) in pop_n_step(n_deque, n_step, gamma, flush=done):
+                memory.store(o, aa, G, o2, dd, disc)
+#@else
+            # [PC:store] store
+            memory.store(s, a, float(r), s2, d, gamma)
+#@endif
+            # [PC:advance] advance
+            s = s2
+#@if per
+            # [PC:anneal_beta] anneal beta
+            beta = cfg["per_beta0"] + (1.0 - cfg["per_beta0"]) * min(total_step / total_steps, 1.0)
+#@endif
+            # [PC:if_update] time to update
+            if len(memory) >= batch_size and total_step >= warmup:
+                # [PC:for_j] one update per step
+                for _ in range(1):
+{inline_block}
+#@if not noisy
+                    # [PC:update_eps] decay epsilon
+                    epsilon = eps_start + min(total_step / eps_decay, 1.0) * (eps_end - eps_start)
+#@endif
+#@else
+#@if sarsa
+            # [PC:next_a] next action (on-policy)
+            a_next = env.action_space.sample() if random.random() < epsilon else act_greedy(s2)
+#@endif
+            # [PC:if_update] current transition as the minibatch
+#@if sarsa
+            batch = dict(obs=[s], act=[a], rew=[float(r)], next_obs=[s2], done=[d], disc=[gamma], next_act=[a_next])
+#@else
+            batch = dict(obs=[s], act=[a], rew=[float(r)], next_obs=[s2], done=[d], disc=[gamma])
+#@endif
+{inline_block}
+            # [PC:update_eps] decay epsilon
+            epsilon = eps_start + min(total_step / eps_decay, 1.0) * (eps_end - eps_start)
+            # [PC:advance] advance
+            s = s2
+#@endif
+            if done or total_step >= total_steps:
+                break
+        rec.episode(total_step, ep_return, ep_len, is_success(terminated, r))
+        if total_step >= next_eval:
+            rec.evaluate(act_greedy, total_step, cfg["eval_episodes"])
+            next_eval += cfg["eval_interval"]
+    env.close()
+    torch.save(q.state_dict(), os.path.join(out_dir, "model.pt"))
+    rec.close()
+'''
+
+
+def value_train(feat):
+    if feat["dfd"]:
+        fn = VALUE_FN.format(block=ind(VALUE_UPDATE, 8))
+        loop = VALUE_LOOP.replace("{inline_block}", ind("update_step(beta)\n", 20))
+        return VALUE_TRAIN_HEAD + fn + loop
+    if feat["replay"]:
+        return VALUE_TRAIN_HEAD + VALUE_LOOP.replace("{inline_block}", ind(VALUE_UPDATE, 20))
+    return VALUE_TRAIN_HEAD + VALUE_LOOP.replace("{inline_block}", ind(VALUE_UPDATE, 12))
+
+
+# ---------------------------------------------------------------------- on-policy
+ONP_NETS = '''
+
+# ======================================================================
+# 신경망 정의 (의사코드 Input): actor π(a|s;θ), critic V(s;φ)
+# ======================================================================
+class Actor(nn.Module):
+#@if game == "mcc"
+    """연속 행동: Gaussian(평균 = 신경망 출력, 학습되는 log σ). 실행 때 행동 범위로 clip."""
+#@else
+    """이산 행동: Categorical(logits = 신경망 출력)."""
+#@endif
+
+    def __init__(self, obs_space, act_space, hidden):
+        super().__init__()
+        self.enc = ObsEncoder(obs_space)
+#@if game == "mcc"
+        out = int(act_space.shape[0])
+        self.log_std = nn.Parameter(torch.zeros(out))
+#@else
+        out = int(act_space.n)
+#@endif
+        self.body = nn.Sequential(nn.Linear(self.enc.out_dim, hidden), nn.Tanh(),
+                                  nn.Linear(hidden, hidden), nn.Tanh(), nn.Linear(hidden, out))
+
+    def dist(self, x):
+        h = self.body(self.enc(x))
+#@if game == "mcc"
+        return Normal(h, self.log_std.exp().expand_as(h))
+#@else
+        return Categorical(logits=h)
+#@endif
+
+    def log_prob(self, d, a):
+#@if game == "mcc"
+        return d.log_prob(a).sum(-1)
+#@else
+        return d.log_prob(a)
+#@endif
+
+    def entropy(self, d):
+#@if game == "mcc"
+        return d.entropy().sum(-1)
+#@else
+        return d.entropy()
+#@endif
+
+
+class Critic(nn.Module):
+    def __init__(self, obs_space, hidden):
+        super().__init__()
+        self.enc = ObsEncoder(obs_space)
+        self.body = nn.Sequential(nn.Linear(self.enc.out_dim, hidden), nn.Tanh(),
+                                  nn.Linear(hidden, hidden), nn.Tanh(), nn.Linear(hidden, 1))
+
+    def forward(self, x):
+        return self.body(self.enc(x)).squeeze(-1)
+#@if mode in ("a2c", "ppo")
+
+
+def compute_returns(rew, term, end, v, v_next, gamma, lam=None):
+    """역방향 계산. 종료(term)면 0, episode 절단·rollout 끝(end)이면 V(s')로 bootstrap.
+    lam=None: n-step 반환 R_t (A2C) / lam 값: GAE (PPO)."""
+    T = len(rew)
+    adv, ret = np.zeros(T, np.float32), np.zeros(T, np.float32)
+    nxt_adv, nxt_ret = 0.0, 0.0
+    for t in reversed(range(T)):
+        cut = end[t] or t == T - 1
+        boot = (1.0 - term[t]) * v_next[t]
+        if lam is None:
+            nxt_ret = rew[t] + gamma * (boot if cut else nxt_ret)
+            ret[t], adv[t] = nxt_ret, nxt_ret - v[t]
+        else:
+            delta = rew[t] + gamma * boot - v[t]
+            nxt_adv = delta + (0.0 if cut else gamma * lam * nxt_adv)
+            adv[t], ret[t] = nxt_adv, nxt_adv + v[t]
+    return adv, ret
+#@endif
+'''
+
+ONP_SETUP = '''
+
+# ======================================================================
+# train(): 의사코드 순서
+# ======================================================================
+def train(seed, total_steps, out_dir, device, name):
+    cfg = CFG
+    seed_everything(seed)
+    env = make_env()
+    env.action_space.seed(seed)
+    device = pick_device(device)
+    rec = Recorder(out_dir, name, seed)
+#@if game == "mcc"
+    act_dtype = torch.float32
+    to_env = lambda a: np.clip(a, env.action_space.low, env.action_space.high).astype(np.float32)
+#@else
+    act_dtype = torch.long
+    to_env = lambda a: int(a)
+#@endif
+
+    # [PC:input] actor and critic
+    actor = Actor(env.observation_space, env.action_space, cfg["hidden"]).to(device)
+    critic = Critic(env.observation_space, cfg["hidden"]).to(device)
+    # [PC:params] parameters
+    opt_actor = optim.Adam(actor.parameters(), lr=cfg["lr_actor"])
+    opt_critic = optim.Adam(critic.parameters(), lr=cfg["lr_critic"])
+    gamma, beta_h = cfg["gamma"], cfg["entropy_weight"]
+
+    def step_opt(opt, net, loss):
+        opt.zero_grad()
+        loss.backward()
+        nn.utils.clip_grad_norm_(net.parameters(), 0.5)
+        opt.step()
+
+    @torch.no_grad()
+    def act_greedy(s_obs):
+        d = actor.dist(to_t([s_obs], device))
+#@if game == "mcc"
+        return to_env(d.mean[0].cpu().numpy())
+#@else
+        return to_env(d.probs.argmax(-1)[0].cpu().numpy())
+#@endif
+
+    next_eval = cfg["eval_interval"]
+'''
+
+ONP_LOOP = {
+    "reinforce": '''    # [PC:counters] counters
+    total_step = 0
+    # [PC:trial] episode length
+    T = env.spec.max_episode_steps
+    # [PC:ep_loop] episode loop
+    for episode in itertools.count(1):
+        if total_step >= total_steps:
+            break
+        # [PC:done_false] done flag
+        done, ep_return = False, 0.0
+        # [PC:reset] reset
+        s, _ = env.reset(seed=seed) if episode == 1 else env.reset()
+        traj_s, traj_a, traj_r = [], [], []
+        # [PC:t_loop] step loop
+        for t in range(1, T + 1):
+            # [PC:select] sample action
+            with torch.no_grad():
+                a = actor.dist(to_t([s], device)).sample()[0].cpu().numpy()
+            # [PC:execute] execute
+            s2, r, terminated, truncated, _ = env.step(to_env(a))
+            # [PC:observe] observe and store
+            traj_s.append(s)
+            traj_a.append(a)
+            traj_r.append(float(r))
+            done = terminated or truncated
+            total_step += 1
+            ep_return += float(r)
+            # [PC:advance] advance
+            s = s2
+            if done or total_step >= total_steps:
+                break
+        # [PC:targets] Monte-Carlo returns
+        G, returns = 0.0, []
+        for r_ in reversed(traj_r):
+            G = r_ + gamma * G
+            returns.append(G)
+        returns = to_t(returns[::-1], device)
+        sb, ab = to_t(traj_s, device), to_t(np.asarray(traj_a), device, act_dtype)
+        with torch.no_grad():
+            adv = returns - critic(sb)
+        # [PC:actor_update] actor update
+        d = actor.dist(sb)
+        step_opt(opt_actor, actor, -(adv * actor.log_prob(d, ab)).mean() - beta_h * actor.entropy(d).mean())
+        # [PC:critic_update] baseline update
+        step_opt(opt_critic, critic, F.smooth_l1_loss(critic(sb), returns))
+        rec.episode(total_step, ep_return, len(traj_r), is_success(terminated, r))
+        if total_step >= next_eval:
+            rec.evaluate(act_greedy, total_step, cfg["eval_episodes"])
+            next_eval += cfg["eval_interval"]
+''',
+    "ac": '''    # [PC:counters] counters
+    total_step = 0
+    # [PC:trial] episode length
+    T = env.spec.max_episode_steps
+    # [PC:ep_loop] episode loop
+    for episode in itertools.count(1):
+        if total_step >= total_steps:
+            break
+        # [PC:done_false] done flag
+        done, ep_return, ep_len = False, 0.0, 0
+        # [PC:reset] reset
+        s, _ = env.reset(seed=seed) if episode == 1 else env.reset()
+        # [PC:t_loop] step loop
+        for t in range(1, T + 1):
+            # [PC:select] sample action
+            sb = to_t([s], device)
+            d = actor.dist(sb)
+            a = d.sample()
+            # [PC:execute] execute
+            s2, r, terminated, truncated, _ = env.step(to_env(a[0].cpu().numpy()))
+            # [PC:observe] observe
+            done = terminated or truncated
+            total_step += 1
+            ep_return += float(r)
+            ep_len += 1
+            # [PC:targets] TD target and advantage
+            with torch.no_grad():
+                y = float(r) + gamma * (1.0 - float(terminated)) * critic(to_t([s2], device))
+            v = critic(sb)
+            adv = (y - v).detach()
+            # [PC:critic_update] critic update
+            step_opt(opt_critic, critic, F.smooth_l1_loss(v, y))
+            # [PC:actor_update] actor update
+            step_opt(opt_actor, actor, -(adv * actor.log_prob(d, a)).mean() - beta_h * actor.entropy(d).mean())
+            # [PC:advance] advance
+            s = s2
+            if done or total_step >= total_steps:
+                break
+        rec.episode(total_step, ep_return, ep_len, is_success(terminated, r))
+        if total_step >= next_eval:
+            rec.evaluate(act_greedy, total_step, cfg["eval_episodes"])
+            next_eval += cfg["eval_interval"]
+''',
+    "a2c": '''    # [PC:counters] counters
+    total_step = 0
+    # [PC:trial] episode length
+    T = env.spec.max_episode_steps
+    L = cfg["rollout_len"]
+    rollout = []                                  # (s, a, r, s', terminated, episode_end)
+    # [PC:ep_loop] episode loop
+    for episode in itertools.count(1):
+        if total_step >= total_steps:
+            break
+        # [PC:done_false] done flag
+        done, ep_return, ep_len = False, 0.0, 0
+        # [PC:reset] reset
+        s, _ = env.reset(seed=seed) if episode == 1 else env.reset()
+        # [PC:t_loop] step loop
+        for t in range(1, T + 1):
+            # [PC:select] sample action
+            with torch.no_grad():
+                a = actor.dist(to_t([s], device)).sample()[0].cpu().numpy()
+            # [PC:execute] execute
+            s2, r, terminated, truncated, _ = env.step(to_env(a))
+            # [PC:observe] observe and store in the rollout
+            done = terminated or truncated
+            rollout.append((s, a, float(r), s2, float(terminated), done))
+            total_step += 1
+            ep_return += float(r)
+            ep_len += 1
+            # [PC:targets] n-step returns when L steps are collected
+            if len(rollout) == L:
+                os_, as_, rs, s2s, ts, es = zip(*rollout)
+                sb, s2b, ab = to_t(os_, device), to_t(s2s, device), to_t(np.asarray(as_), device, act_dtype)
+                with torch.no_grad():
+                    v, v2 = critic(sb).cpu().numpy(), critic(s2b).cpu().numpy()
+                adv, ret = compute_returns(rs, ts, es, v, v2, gamma)
+                adv, ret = to_t(adv, device), to_t(ret, device)
+                # [PC:critic_update] critic update
+                step_opt(opt_critic, critic, F.smooth_l1_loss(critic(sb), ret))
+                # [PC:actor_update] actor update, clear rollout
+                d = actor.dist(sb)
+                step_opt(opt_actor, actor, -(adv * actor.log_prob(d, ab)).mean() - beta_h * actor.entropy(d).mean())
+                rollout = []
+            # [PC:advance] advance
+            s = s2
+            if done or total_step >= total_steps:
+                break
+        rec.episode(total_step, ep_return, ep_len, is_success(terminated, r))
+        if total_step >= next_eval:
+            rec.evaluate(act_greedy, total_step, cfg["eval_episodes"])
+            next_eval += cfg["eval_interval"]
+''',
+    "ppo": '''    L, K, mb, eps_clip, lam = cfg["rollout_len"], cfg["epochs"], cfg["minibatch"], cfg["clip"], cfg["gae_lambda"]
+    # [PC:memory] rollout storage
+    rollout = []                                  # (s, a, r, s', terminated, episode_end)
+    # [PC:counters] counters
+    total_step = 0
+    s, _ = env.reset(seed=seed)
+    ep_return, ep_len = 0.0, 0
+    rng = np.random.default_rng(seed)
+    # [PC:ep_loop] while budget remains
+    while total_step < total_steps:
+        # [PC:t_loop] collect a rollout
+        for _ in range(L):
+            # [PC:select] sample action
+            with torch.no_grad():
+                a = actor.dist(to_t([s], device)).sample()[0].cpu().numpy()
+            # [PC:execute] execute, observe, store
+            s2, r, terminated, truncated, _ = env.step(to_env(a))
+            done = terminated or truncated
+            rollout.append((s, a, float(r), s2, float(terminated), done))
+            total_step += 1
+            ep_return += float(r)
+            ep_len += 1
+            s = s2
+            # [PC:reset] reset at episode end
+            if done:
+                rec.episode(total_step, ep_return, ep_len, is_success(terminated, r))
+                s, _ = env.reset()
+                ep_return, ep_len = 0.0, 0
+            if total_step >= next_eval:
+                rec.evaluate(act_greedy, total_step, cfg["eval_episodes"])
+                next_eval += cfg["eval_interval"]
+        # [PC:targets] GAE and returns; π_old
+        os_, as_, rs, s2s, ts, es = zip(*rollout)
+        sb, s2b, ab = to_t(os_, device), to_t(s2s, device), to_t(np.asarray(as_), device, act_dtype)
+        with torch.no_grad():
+            v, v2 = critic(sb).cpu().numpy(), critic(s2b).cpu().numpy()
+            logp_old = actor.log_prob(actor.dist(sb), ab)
+        adv, ret = compute_returns(rs, ts, es, v, v2, gamma, lam)
+        adv, ret = to_t(adv, device), to_t(ret, device)
+        adv = (adv - adv.mean()) / (adv.std() + 1e-8)
+        # [PC:for_j] epochs and minibatches
+        for _ in range(K):
+            for idx in np.array_split(rng.permutation(len(rollout)), max(len(rollout) // mb, 1)):
+                idx = torch.as_tensor(idx, device=device)
+                d = actor.dist(sb[idx])
+                # [PC:actor_update] clipped surrogate
+                ratio = (actor.log_prob(d, ab[idx]) - logp_old[idx]).exp()
+                surr = torch.min(ratio * adv[idx], ratio.clamp(1 - eps_clip, 1 + eps_clip) * adv[idx])
+                step_opt(opt_actor, actor, -surr.mean() - beta_h * actor.entropy(d).mean())
+                # [PC:critic_update] critic update
+                step_opt(opt_critic, critic, ((critic(sb[idx]) - ret[idx]) ** 2).mean())
+        # [PC:end_for_j] clear rollout
+        rollout = []
+''',
+}
+ONP_END = '''    env.close()
+    torch.save({"actor": actor.state_dict(), "critic": critic.state_dict()}, os.path.join(out_dir, "model.pt"))
+    rec.close()
+'''
+
+# ---------------------------------------------------------------------- off-policy actor-critic
+AC_NETS = '''
+
+# ======================================================================
+# 신경망 정의 (의사코드 Input). 행동은 [-1, 1]로 학습하고 실행 때 행동 범위로 바꾼다.
+# ======================================================================
+class Actor(nn.Module):
+#@if algo == "sac"
+    """SAC: tanh-Gaussian 확률 정책 π(a|s;θ)."""
+#@else
+    """결정적 정책 μ(s;θ) ∈ [-1, 1]."""
+#@endif
+
+    def __init__(self, obs_space, act_dim, hidden):
+        super().__init__()
+        self.enc = ObsEncoder(obs_space)
+#@if algo == "sac"
+        out = 2 * act_dim
+#@else
+        out = act_dim
+#@endif
+        self.body = nn.Sequential(nn.Linear(self.enc.out_dim, hidden), nn.ReLU(),
+                                  nn.Linear(hidden, hidden), nn.ReLU(), nn.Linear(hidden, out))
+#@if algo == "sac"
+
+    def forward(self, x):
+        """반환: (표본 a, log π(a|s), 평균 행동 tanh(μ))."""
+        mu, log_std = self.body(self.enc(x)).chunk(2, dim=-1)
+        log_std = log_std.clamp(-5, 2)
+        u = mu + log_std.exp() * torch.randn_like(mu)
+        a = torch.tanh(u)
+        logp = (-0.5 * ((u - mu) / log_std.exp()) ** 2 - log_std - 0.5 * np.log(2 * np.pi)).sum(-1)
+        logp = logp - (2 * (np.log(2) - u - F.softplus(-2 * u))).sum(-1)      # tanh 보정
+        return a, logp, torch.tanh(mu)
+#@else
+
+    def forward(self, x):
+        return torch.tanh(self.body(self.enc(x)))
+#@endif
+
+
+class Critic(nn.Module):
+    def __init__(self, obs_space, act_dim, hidden):
+        super().__init__()
+        self.enc = ObsEncoder(obs_space)
+        self.body = nn.Sequential(nn.Linear(self.enc.out_dim + act_dim, hidden), nn.ReLU(),
+                                  nn.Linear(hidden, hidden), nn.ReLU(), nn.Linear(hidden, 1))
+
+    def forward(self, x, a):
+        return self.body(torch.cat([self.enc(x), a], dim=-1)).squeeze(-1)
+#@if algo == "ddpg"
+
+
+class OUNoise:
+    """Ornstein-Uhlenbeck 탐색 noise (episode마다 0으로)."""
+
+    def __init__(self, size, theta, sigma, rng):
+        self.theta, self.sigma, self.rng = theta, sigma, rng
+        self.x = np.zeros(size, dtype=np.float32)
+
+    def reset(self):
+        self.x[:] = 0.0
+
+    def sample(self):
+        self.x += self.theta * (-self.x) + self.sigma * self.rng.standard_normal(self.x.shape)
+        return self.x.astype(np.float32)
+#@endif
+'''
+
+AC_TRAIN = '''
+
+# ======================================================================
+# train(): 의사코드 순서
+# ======================================================================
+def train(seed, total_steps, out_dir, device, name):
+    cfg = CFG
+    seed_everything(seed)
+    env = make_env()
+    env.action_space.seed(seed)
+    device = pick_device(device)
+    rec = Recorder(out_dir, name, seed)
+    act_dim = int(env.action_space.shape[0])
+    low, high = env.action_space.low, env.action_space.high
+    to_env = lambda a: (low + (a + 1.0) * 0.5 * (high - low)).astype(np.float32)     # [-1, 1] → 행동 범위
+    from_env = lambda a: (2.0 * (np.asarray(a, np.float32) - low) / (high - low) - 1.0).astype(np.float32)
+    H = cfg["hidden"]
+#@if algo == "ddpg"
+    n_critics = 1
+#@else
+    n_critics = 2
+#@endif
+
+    # [PC:input] actor and critic(s)
+    actor = Actor(env.observation_space, act_dim, H).to(device)
+    critics = nn.ModuleList([Critic(env.observation_space, act_dim, H) for _ in range(n_critics)]).to(device)
+    # [PC:target] target networks
+#@if algo != "sac"
+    actor_targ = Actor(env.observation_space, act_dim, H).to(device)
+    actor_targ.load_state_dict(actor.state_dict())
+#@endif
+    critics_targ = nn.ModuleList([Critic(env.observation_space, act_dim, H) for _ in range(n_critics)]).to(device)
+    critics_targ.load_state_dict(critics.state_dict())
+    # [PC:params] parameters
+#@if dfd
+    wd = cfg["l2"]                                 # λ_2 ‖·‖² (L2)
+#@else
+    wd = 0.0
+#@endif
+    opt_actor = optim.Adam(actor.parameters(), lr=cfg["lr_actor"], weight_decay=wd)
+    opt_critic = optim.Adam(critics.parameters(), lr=cfg["lr_critic"], weight_decay=wd)
+    gamma, tau, batch_size, warmup = cfg["gamma"], cfg["tau"], cfg["batch_size"], cfg["warmup"]
+#@if algo != "ddpg"
+    policy_delay = cfg["policy_delay"]
+#@endif
+#@if algo == "sac"
+    log_alpha = torch.zeros(1, requires_grad=True, device=device)        # 온도 α = exp(log α)
+    opt_alpha = optim.Adam([log_alpha], lr=cfg["lr_alpha"])
+    target_entropy = -float(act_dim)
+#@endif
+#@if per
+    beta = cfg["per_beta0"]
+#@endif
+#@if nstep
+    n_step = cfg["n_step"]
+#@endif
+    # [PC:memory] replay memory
+#@if per
+    memory = PrioritizedReplayBuffer(env.observation_space, (act_dim,), np.float32, cfg["buffer_size"], gamma, seed,
+#@if dfd
+                                     alpha=cfg["per_alpha"], eps_demo=cfg["eps_demo"])
+#@else
+                                     alpha=cfg["per_alpha"])
+#@endif
+#@else
+    memory = ReplayBuffer(env.observation_space, (act_dim,), np.float32, cfg["buffer_size"], gamma, seed)
+#@endif
+#@if nstep
+    n_deque = deque()
+#@endif
+#@if dfd
+    # [PC:demo_store] demonstrations at the front of D
+    demo_deque = deque()
+    for (o, aa, rr, o2, dd, end) in generate_demo(cfg["demo_episodes"], seed, cfg["demo_variant"]):
+        demo_deque.append((o, from_env(aa), rr, o2, dd))
+        for (oo, a_, G, oo2, d_, disc) in pop_n_step(demo_deque, n_step, gamma, flush=end):
+            memory.store(oo, a_, G, oo2, d_, disc, demo=True)
+#@endif
+#@if bc
+    # [PC:demo_memory] demo memory
+    demos = generate_demo(cfg["demo_episodes"], seed, cfg["demo_variant"])
+    demo_memory = ReplayBuffer(env.observation_space, (act_dim,), np.float32, len(demos), gamma, seed + 3)
+    for (o, aa, rr, o2, dd, end) in demos:
+        demo_memory.store(o, from_env(aa), rr, o2, dd, gamma)
+#@endif
+    # [PC:counters] counters
+    total_step, update_cnt = 0, 0
+    # [PC:trial] episode length
+    T = env.spec.max_episode_steps
+    rng = np.random.default_rng(seed + 11)
+#@if algo == "ddpg"
+    # [PC:noise] OU noise
+    noise = OUNoise(act_dim, cfg["ou_theta"], cfg["ou_sigma"], rng)
+#@elif algo == "td3"
+    # [PC:noise] Gaussian noise
+    sigma_explore = cfg["explore_sigma"]
+#@endif
+
+{AC_FN}
+    @torch.no_grad()
+    def act_greedy(s_obs):
+#@if algo == "sac"
+        return to_env(actor(to_t([s_obs], device))[2][0].cpu().numpy())
+#@else
+        return to_env(actor(to_t([s_obs], device))[0].cpu().numpy())
+#@endif
+
+#@if dfd
+    # [PC:pretrain] pretrain on demonstrations
+    for _ in range(cfg["pretrain_steps"]):
+        update_step(cfg["per_beta0"])
+#@endif
+    next_eval = cfg["eval_interval"]
+    # [PC:ep_loop] episode loop
+    for episode in itertools.count(1):
+        if total_step >= total_steps:
+            break
+        # [PC:done_false] done flag
+        done, ep_return, ep_len = False, 0.0, 0
+        # [PC:reset] reset
+        s, _ = env.reset(seed=seed) if episode == 1 else env.reset()
+#@if algo == "ddpg"
+        noise.reset()
+#@endif
+        # [PC:t_loop] step loop
+        for t in range(1, T + 1):
+            # [PC:select] action selection
+            if total_step < warmup:
+                a = rng.uniform(-1.0, 1.0, act_dim).astype(np.float32)
+            else:
+                with torch.no_grad():
+#@if algo == "sac"
+                    a = actor(to_t([s], device))[0][0].cpu().numpy()
+#@elif algo == "td3"
+                    a = actor(to_t([s], device))[0].cpu().numpy()
+                    a = np.clip(a + sigma_explore * rng.standard_normal(act_dim), -1, 1).astype(np.float32)
+#@else
+                    a = actor(to_t([s], device))[0].cpu().numpy()
+                    a = np.clip(a + noise.sample(), -1, 1).astype(np.float32)
+#@endif
+            # [PC:execute] execute
+            s2, r, terminated, truncated, _ = env.step(to_env(a))
+            # [PC:observe] observe
+            d = float(terminated)
+            done = terminated or truncated
+            total_step += 1
+            ep_return += float(r)
+            ep_len += 1
+#@if nstep
+            # [PC:store] n-step store
+            n_deque.append((s, a, float(r), s2, d))
+            for (o, aa, G, o2, dd, disc) in pop_n_step(n_deque, n_step, gamma, flush=done):
+                memory.store(o, aa, G, o2, dd, disc)
+#@else
+            # [PC:store] store
+            memory.store(s, a, float(r), s2, d, gamma)
+#@endif
+            # [PC:advance] advance
+            s = s2
+#@if per
+            # [PC:anneal_beta] anneal beta
+            beta = cfg["per_beta0"] + (1.0 - cfg["per_beta0"]) * min(total_step / total_steps, 1.0)
+#@endif
+            # [PC:if_update] time to update
+            if len(memory) >= batch_size and total_step > warmup:
+{AC_INLINE}            if done or total_step >= total_steps:
+                break
+        rec.episode(total_step, ep_return, ep_len, is_success(terminated, r))
+        if total_step >= next_eval:
+            rec.evaluate(act_greedy, total_step, cfg["eval_episodes"])
+            next_eval += cfg["eval_interval"]
+    env.close()
+    torch.save({"actor": actor.state_dict(), "critics": critics.state_dict()}, os.path.join(out_dir, "model.pt"))
+    rec.close()
+'''
+
+AC_UPDATE = '''#@if per
+# [PC:sample] prioritized sampling
+b = memory.sample(batch_size, beta)
+#@else
+# [PC:sample] uniform sampling
+b = memory.sample(batch_size)
+#@endif
+#@if bc
+# [PC:demo_sample] demo minibatch
+db = demo_memory.sample(min(cfg["demo_batch"], len(demo_memory)))
+ds, da = to_t(db["obs"], device), to_t(db["act"], device)
+#@endif
+s_, a_, s2_ = to_t(b["obs"], device), to_t(b["act"], device), to_t(b["next_obs"], device)
+r_, d_, disc_, w_ = (to_t(b[k], device) for k in ("rew", "done", "disc", "weights"))
+# [PC:targets] targets
+with torch.no_grad():
+#@if algo == "sac"
+    a2, logp2, _ = actor(s2_)
+    q_next = torch.min(*[c(s2_, a2) for c in critics_targ]) - log_alpha.exp() * logp2
+#@elif algo == "td3"
+    a2 = actor_targ(s2_)
+    a2 = (a2 + (torch.randn_like(a2) * cfg["target_noise"]).clamp(-cfg["target_noise_clip"], cfg["target_noise_clip"])).clamp(-1, 1)
+    q_next = torch.min(*[c(s2_, a2) for c in critics_targ])
+#@else
+    q_next = critics_targ[0](s2_, actor_targ(s2_))
+#@endif
+    y = r_ + disc_ * (1 - d_) * q_next
+# [PC:reset_grad] reset gradients
+opt_critic.zero_grad()
+# [PC:critic_update] critic update
+td_sq = sum((c(s_, a_) - y) ** 2 for c in critics)
+(w_ * td_sq).mean().backward()
+opt_critic.step()
+update_cnt += 1
+actor_q = None
+#@if algo == "ddpg"
+if True:                                  # DDPG: 매 갱신마다 actor 갱신 (지연 없음)
+#@else
+# [PC:if_delay] delayed update
+if update_cnt % policy_delay == 0:
+#@endif
+#@if algo == "sac"
+    # [PC:actor_update] actor update
+    a_new, logp, _ = actor(s_)
+    alpha = log_alpha.exp().detach()
+    loss_actor = (alpha * logp - torch.min(*[c(s_, a_new) for c in critics])).mean()
+    opt_actor.zero_grad()
+    loss_actor.backward()
+    opt_actor.step()
+    # [PC:alpha_update] temperature update
+    loss_alpha = -(log_alpha * (logp.detach() + target_entropy)).mean()
+    opt_alpha.zero_grad()
+    loss_alpha.backward()
+    opt_alpha.step()
+#@else
+    # [PC:actor_update] actor update
+    actor_q = critics[0](s_, actor(s_))
+    loss_actor = -(w_ * actor_q).mean()
+#@if bc
+    pa = actor(ds)
+    with torch.no_grad():
+        keep = (critics[0](ds, da) > critics[0](ds, pa)).float()      # Q-filter
+    loss_bc = (((pa - da) ** 2).sum(-1) * keep).sum() / keep.sum().clamp(min=1.0)
+    loss_actor = cfg["lambda_pg"] * loss_actor + cfg["lambda_bc"] * loss_bc
+#@endif
+    opt_actor.zero_grad()
+    loss_actor.backward()
+    opt_actor.step()
+#@endif
+    # [PC:soft_update] soft target update
+    with torch.no_grad():
+#@if algo != "sac"
+        for t_p, p in zip(actor_targ.parameters(), actor.parameters()):
+            t_p.mul_(1 - tau).add_(p, alpha=tau)
+#@endif
+        for t_p, p in zip(critics_targ.parameters(), critics.parameters()):
+            t_p.mul_(1 - tau).add_(p, alpha=tau)
+#@if per
+# [PC:update_prio] priorities
+prio = td_sq.detach()
+#@if dfd
+if actor_q is not None:
+    prio = prio + cfg["lambda3"] * actor_q.detach() ** 2
+#@endif
+memory.update_priorities(b["idx"], prio.cpu().numpy())
+#@endif
+'''
+
+
+def ac_train(feat):
+    if feat["dfd"]:
+        fn = ('    def update_step(beta):\n        """minibatch 갱신 블록 (pretrain과 for j 에서 호출)."""\n'
+              '        nonlocal update_cnt\n' + ind(AC_UPDATE, 8))
+        inline = '                # [PC:for_j] one update per step\n                update_step(beta)\n'
+    else:
+        fn = ''
+        inline = '                # [PC:for_j] one update per step\n                for _ in range(1):\n' + ind(AC_UPDATE, 20)
+    return AC_TRAIN.replace('{AC_FN}\n', fn).replace('{AC_INLINE}', inline)
+
+
+MAIN = '''
+
+# ======================================================================
+# 실행
+# ======================================================================
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--steps", type=int, default=None, help="environment step budget (default: CFG['total_steps'])")
+    ap.add_argument("--device", default="{device}")
+    ap.add_argument("--out", default="runs")
+    args = ap.parse_args()
+    out = os.path.join(args.out, NAME, f"seed{{args.seed}}")
+    if os.path.exists(os.path.join(out, "summary.json")):
+        print(f"[skip] already finished: {{out}}")
+        print("RL_RUN_END status=skipped")
+    else:
+        train(args.seed, args.steps or CFG["total_steps"], out, args.device, NAME)
+'''
+
+
+# ====================================================================== 템플릿 처리
+def preprocess(text, feat, pc_text):
+    out, stack = [], []
+    for line in text.split("\n"):
+        st = line.strip()
+        if st.startswith("#@if "):
+            cond = bool(eval(st[5:], {}, feat))
+            parent = all(s[0] for s in stack)
+            stack.append([cond and parent, cond, parent])
+            continue
+        if st.startswith("#@elif "):
+            top = stack[-1]
+            cond = bool(eval(st[7:], {}, feat))
+            top[0] = top[2] and not top[1] and cond
+            top[1] = top[1] or cond
+            continue
+        if st == "#@else":
+            top = stack[-1]
+            top[0] = top[2] and not top[1]
+            top[1] = True
+            continue
+        if st == "#@endif":
+            stack.pop()
+            continue
+        if stack and not stack[-1][0]:
+            continue
+        m = re.match(r"^(\s*)# \[PC:([a-z_0-9]+)\]\s*(.*)$", line)
+        if m:
+            indent, key, rest = m.groups()
+            line = f"{indent}# [PC] {pc_text[key]}" if key in pc_text else f"{indent}# {rest}"
+        out.append(line)
+    assert not stack, "#@if / #@endif 짝이 맞지 않음"
+    return "\n".join(out)
+
+
+def make_cfg(family, game, feat):
+    c = dict(CFG[(family, game)])
+    if family == "value":
+        for k in ("per", "nstep", "c51"):
+            if feat.get(k):
+                c.update(EXTRA[k])
+        if feat.get("dfd"):
+            c.update(EXTRA["dfd_value"])
+            c.setdefault("per_beta0", 0.4)
+    elif family == "onpolicy":
+        if feat["mode"] == "a2c":
+            c.update(EXTRA["a2c"])
+        if feat["mode"] == "ppo":
+            c.update(EXTRA["ppo_fl" if game == "fl" else "ppo"])
+    elif family in ("dyn", "mpc"):
+        pass
+    else:
+        c.update(EXTRA[feat["algo"]])
+        for k in ("per", "nstep", "bc"):
+            if feat.get(k):
+                c.update(EXTRA[k])
+        if feat.get("dfd"):
+            c.update(EXTRA["dfd_ac"])
+    lines, items = ["CFG = dict("], list(c.items())
+    for i in range(0, len(items), 4):
+        lines.append("    " + ", ".join(f"{k}={v!r}" for k, v in items[i:i + 4]) + ",")
+    lines.append(")")
+    return "\n".join(lines)
+
+
+def build(num, title, stem, feat, game, cat):
+    items, parent, change = cat[title]
+    pc_lines, pc_text = render(items)
+    family = feat["family"]
+    game_name, env_id, kwargs = GAMES[game]
+    run = f"{stem}_{game_name}"
+    mid = ID_OF[title]
+    fname = f"{mid}_{stem}.py"
+    update_note = ("\n           갱신 블록 update_step()은 pretrain과 for j 에서 함께 쓰므로 episode 반복 앞에 정의한다."
+                   if feat.get("dfd") else "")
+    head = HEADER.format(num=mid, title=title, game=game_name, parent=parent, change=change,
+                         env_id=env_id, kwargs=kwargs if kwargs else "", fname=f"{game_name}/{fname}", run=run,
+                         update_note=update_note, pseudocode="\n".join(pc_lines))
+    consts = (f'\n\nNAME = "{run}"\nENV_ID = "{env_id}"\nENV_KWARGS = {kwargs!r}\n'
+              + "# 하이퍼파라미터 (total_steps = 환경 step 예산, warm-up 포함)\n" + make_cfg(family, game, feat))
+    body = IMPORTS + consts + UTILS
+    if family == "value":
+        body += (BUFFERS if feat["replay"] else "") + VALUE_NETS + DEMO + value_train(feat)
+    elif family == "onpolicy":
+        body += ONP_NETS + ONP_SETUP + ONP_LOOP[feat["mode"]] + ONP_END
+    elif family == "dyn":
+        body += BW.DYN
+    elif family == "mpc":
+        body += BW.MPC
+    else:
+        body += BUFFERS + AC_NETS + DEMO + ac_train(feat)
+    body += MAIN.format(device="cpu" if family == "onpolicy" else "auto")
+    f = dict(feat, game=game)
+    code = preprocess(body, f, pc_text).replace("{SUP}", ", support" if feat.get("c51") else "")
+    code = re.sub(r"\n{4,}", "\n\n\n", head + code) + "\n"
+    return game_name, fname, code, mid
+
+
+def main():
+    cat = {**catalog(), **wg02_catalog()}
+    for num, (title, stem, feat, games) in enumerate(ALGOS, 1):
+        for game in games:
+            game_name, fname, code, mid = build(num, title, stem, feat, game, cat)
+            compile(code, fname, "exec")
+            assert all(ord(ch) < 128 for line in code.splitlines() if "print(" in line for ch in line), f"non-ASCII print in {fname}"
+            out = repo_dir_of(mid) / game_name
+            out.mkdir(parents=True, exist_ok=True)
+            (out / fname).write_text(code, encoding="utf-8")
+            print(f"{out.parent.name:42s} {game_name:22s} {fname:28s} {code.count(chr(10)):4d} lines")
+
+
+
+
+# ====================================================================== 고전·표 기반 (WG-RL-01)
+import blocks_tabular as BT                    # noqa: E402
+from pc_tabular import catalog as tab_catalog  # noqa: E402
+
+GAMES.update({"fl8": ("FrozenLake8x8", "FrozenLake8x8-v1", {"is_slippery": False}),
+              "bandit": ("Bandit10", "", {})})
+TAB_ALGOS = [   # (의사코드 이름, ID, 파일 이름, 기능, 게임)
+    ("Multi-armed Bandit (ε-greedy)", "C01", "Epsilon_Greedy_Bandit", dict(family="bandit", method="eps"), ["bandit"]),
+    ("UCB", "C02", "UCB_Bandit", dict(family="bandit", method="ucb"), ["bandit"]),
+    ("Gradient Bandit", "C03", "Gradient_Bandit", dict(family="bandit", method="gradient"), ["bandit"]),
+    ("Brute-force Search", "C04", "Brute_Force_Search", dict(family="brute"), ["fl"]),
+    ("Softmax / Boltzmann Exploration", "C05", "Softmax_Bandit", dict(family="bandit", method="softmax"), ["bandit"]),
+    ("Thompson Sampling", "C06", "Thompson_Sampling", dict(family="bandit", method="thompson"), ["bandit"]),
+    ("Iterative Policy Evaluation", "D15", "Iterative_Policy_Evaluation", dict(family="dp", method="pe"), ["fl"]),
+    ("Policy Iteration", "D01", "Policy_Iteration", dict(family="dp", method="pi"), ["fl", "fl8"]),
+    ("Value Iteration", "D02", "Value_Iteration", dict(family="dp", method="vi"), ["fl", "fl8"]),
+    ("Monte Carlo Prediction", "D03", "MC_Prediction", dict(family="pred", method="mc"), ["fl"]),
+    ("TD(0) Prediction", "D04", "TD0_Prediction", dict(family="pred", method="td"), ["fl"]),
+    ("Monte Carlo Control", "D05", "MC_Control", dict(family="mcctrl"), ["fl"]),
+    ("SARSA", "D06", "SARSA", dict(family="ctrl", mode="sarsa"), ["fl"]),
+    ("Q-Learning (Q-Table)", "D07", "Q_Learning", dict(family="ctrl", mode="q"), ["fl", "fl8", "taxi"]),
+    ("Expected SARSA", "D08", "Expected_SARSA", dict(family="ctrl", mode="expected"), ["fl"]),
+    ("SARSA(λ)", "D09", "SARSA_Lambda", dict(family="ctrl", mode="sarsa_lambda"), ["fl"]),
+    ("n-step SARSA", "D10", "n_step_SARSA", dict(family="ctrl", mode="nstep_sarsa"), ["fl"]),
+    ("n-step Q-Learning", "D16", "n_step_Q_Learning", dict(family="ctrl", mode="nstep_q"), ["fl"]),
+    ("Dyna-Q", "D11", "Dyna_Q", dict(family="ctrl", mode="dyna"), ["fl"]),
+    ("Dyna-Q+", "D12", "Dyna_Q_Plus", dict(family="ctrl", mode="dynaplus"), ["fl"]),
+    ("Prioritized Sweeping (Prioritized Value Iteration)", "D13", "Prioritized_Sweeping", dict(family="ctrl", mode="psweep"), ["fl"]),
+    ("Table Q-Learning (상태 구간화)", "D14", "Table_Q_Discretized", dict(family="ctrl", mode="q", disc=True), ["cp", "mc", "mcc", "acro", "pend"]),
+    ("Linear Function Approximation (semi-gradient SARSA / Q)", "D17", "Linear_SARSA_Tile_Coding", dict(family="linear"), ["mc", "cp"]),
+    ("MuJoCo 물리 기초", "W00", "MuJoCo_Basics", dict(family="mjbasic"), ["ip"]),
+]
+GAME_CFG = {   # 게임별 값 (구간화·타일 코딩·예산)
+    ("disc", "cp"): dict(budget=3000, bins=[1, 6, 12, 12], obs_low=[-2.4, -3.0, -0.21, -3.5], obs_high=[2.4, 3.0, 0.21, 3.5]),
+    ("disc", "mc"): dict(budget=10000, eps_start=0.1, bins=[20, 20], obs_low=[-1.2, -0.07], obs_high=[0.6, 0.07]),
+    ("disc", "mcc"): dict(budget=1000, bins=[20, 20], obs_low=[-1.2, -0.07], obs_high=[0.6, 0.07], action_levels=5),
+    ("disc", "acro"): dict(budget=2000, eps_start=0.1, bins=[4, 4, 4, 4, 6, 6], obs_low=[-1, -1, -1, -1, -12.57, -28.27],
+                           obs_high=[1, 1, 1, 1, 12.57, 28.27]),
+    ("disc", "pend"): dict(budget=2000, eps_start=0.1, bins=[10, 10, 10], obs_low=[-1, -1, -8], obs_high=[1, 1, 8], action_levels=9),
+    ("ctrl", "taxi"): dict(budget=3000),
+    ("linear", "mc"): dict(budget=1000, obs_low=[-1.2, -0.07], obs_high=[0.6, 0.07], tiles=[8, 8], n_tilings=8,
+                           alpha=0.5, gamma=0.99, eps_start=0.1, eps_end=0.0, eps_decay_frac=0.5, eval_every=50, eval_episodes=5),
+    ("linear", "cp"): dict(budget=4000, obs_low=[-2.4, -3.0, -0.21, -3.5], obs_high=[2.4, 3.0, 0.21, 3.5], tiles=[4, 6, 8, 8],
+                           n_tilings=8, alpha=0.1, gamma=0.99, eps_start=0.1, eps_end=0.0, eps_decay_frac=0.5,
+                           eval_every=100, eval_episodes=5),
+    ("mjbasic", "ip"): dict(budget=1000, print_first=10),
+}
+CTRL_BASE = dict(alpha=0.1, gamma=0.99, eps_start=1.0, eps_end=0.01, eps_decay_frac=0.7, eval_every=100, eval_episodes=5)
+TAB_CFG = {
+    "bandit": dict(budget=1000, k=10, runs=2000, eps=0.1, c=2.0, tau=0.2, alpha=0.1, mu0=0.0, tau0=1.0),
+    "brute": dict(budget=8, max_return=1.0),
+    "dp": dict(budget=1, gamma=0.99, theta=1e-8, eval_episodes=5),
+    "pe": dict(budget=1, gamma=0.9, theta=1e-8),
+    "pred": dict(budget=5000, gamma=0.9, alpha=0.05, log_every=100),
+    "ctrl_fl": dict(budget=2000, **CTRL_BASE),
+    "ctrl_fl8": dict(budget=10000, **CTRL_BASE),
+    "sarsa_lambda": dict(lam=0.9), "nstep": dict(n_step=3), "dyna": dict(planning_steps=10),
+    "dynaplus": dict(planning_steps=10, kappa=1e-3), "psweep": dict(planning_steps=10, theta=1e-4),
+}
+BUDGET_HELP = {"bandit": "steps per run", "brute": "maximum plan length L_max", "dp": "unused (DP runs to convergence)",
+               "pred": "number of episodes", "mcctrl": "number of episodes", "ctrl": "number of episodes",
+               "linear": "number of episodes", "mjbasic": "number of environment steps"}
+
+
+def tab_cfg(feat, game):
+    fam = feat["family"]
+    if fam == "dp":
+        c = dict(TAB_CFG["pe" if feat["method"] == "pe" else "dp"])
+    elif fam in ("linear", "mjbasic"):
+        c = dict(GAME_CFG[(fam, game)])
+    elif fam in ("ctrl", "mcctrl"):
+        c = dict(TAB_CFG["ctrl_fl8" if game == "fl8" else "ctrl_fl"])
+        if feat.get("disc"):
+            c.update(GAME_CFG[("disc", game)])
+        elif ("ctrl", game) in GAME_CFG:
+            c.update(GAME_CFG[("ctrl", game)])
+        mode = feat.get("mode", "")
+        key = {"sarsa_lambda": "sarsa_lambda", "nstep_sarsa": "nstep", "nstep_q": "nstep", "dyna": "dyna",
+               "dynaplus": "dynaplus", "psweep": "psweep"}.get(mode)
+        if key:
+            c.update(TAB_CFG[key])
+    else:
+        c = dict(TAB_CFG[fam])
+    items = list(c.items())
+    lines = ["CFG = dict("] + ["    " + ", ".join(f"{k}={v!r}" for k, v in items[i:i + 4]) + "," for i in range(0, len(items), 4)] + [")"]
+    return "\n".join(lines)
+
+
+def build_tab(title, mid, stem, feat, game, cat):
+    items, parent, change = cat[title]
+    pc_lines, pc_text = render(items)
+    game_name, env_id, kwargs = GAMES[game]
+    run = f"{stem}_{game_name}"
+    fname = f"{mid}_{stem}.py"
+    env_desc = "10-armed testbed (자체 구현, Sutton & Barto 2장)" if game == "bandit" else f"{env_id} {kwargs if kwargs else ''}"
+    head = HEADER.format(num=mid, title=title, game=game_name, parent=parent, change=change, env_id=env_desc, kwargs="",
+                         fname=f"{game_name}/{fname}", run=run, update_note="", pseudocode="\n".join(pc_lines))
+    head = head.replace("python {}/{} --seed 10".format(game_name, fname), "python {}/{} --seed 10".format(game_name, fname))
+    head = head.replace("시드는 첫 reset에만 준다. 판정 = 학습 episode 100개 이동 평균 >= reward_threshold.",
+                        "시드는 첫 reset에만 준다. 제어 알고리즘 판정 = 학습 episode 100개 이동 평균 >= reward_threshold.")
+    rec_src = UTILS[UTILS.index("class Recorder"):]
+    utils = BT.TAB_UTILS.replace("{RECORDER}", "\n\n" + rec_src.rstrip()).replace("{DISCRETIZE}", BW.DISCRETIZE.strip("\n"))
+    consts = f'\n\nNAME = "{run}"\n'
+    if game != "bandit":
+        consts += f'ENV_ID = "{env_id}"\nENV_KWARGS = {kwargs!r}\n'
+    consts += "# 하이퍼파라미터 (budget = 이 알고리즘의 예산 단위, 실행 인자 --budget으로 바꿀 수 있음)\n" + tab_cfg(feat, game)
+    body_tpl = {"bandit": BT.BANDIT, "brute": BT.BRUTE, "dp": BT.DP, "pred": BT.PRED, "mcctrl": BT.MCCTRL, "ctrl": BT.CTRL,
+                "linear": BW.LINEAR, "mjbasic": BW.MJBASIC}[feat["family"]]
+    body = BT.TAB_IMPORTS + consts + utils + body_tpl + BT.TAB_MAIN.format(budget_help=BUDGET_HELP[feat["family"]])
+    f = dict(feat, game=game, mode=feat.get("mode", ""), method=feat.get("method", ""), disc=feat.get("disc", False))
+    code = preprocess(body, f, pc_text)
+    code = re.sub(r"\n{4,}", "\n\n\n", head + code) + "\n"
+    return game_name, fname, code
+
+
+def main_tab():
+    cat = {**tab_catalog(), **wg02_catalog()}
+    for title, mid, stem, feat, games in TAB_ALGOS:
+        for game in games:
+            game_name, fname, code = build_tab(title, mid, stem, feat, game, cat)
+            compile(code, fname, "exec")
+            assert all(ord(ch) < 128 for line in code.splitlines() if "print(" in line for ch in line), f"non-ASCII print in {fname}"
+            out = repo_dir_of(mid) / game_name
+            out.mkdir(parents=True, exist_ok=True)
+            (out / fname).write_text(code, encoding="utf-8")
+            print(f"{out.parent.name:42s} {game_name:22s} {fname:34s} {code.count(chr(10)):4d} lines")
+
+
+if __name__ == "__main__":
+    main()
+    main_tab()
