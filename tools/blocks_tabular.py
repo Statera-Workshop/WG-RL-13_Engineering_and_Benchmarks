@@ -60,7 +60,7 @@ def finish(out_dir, summary):
         json.dump(summary, f, ensure_ascii=False, indent=2)
     print("[done] " + ", ".join(f"{k}={v}" for k, v in summary.items() if not isinstance(v, (list, dict))), flush=True)
     print("RL_RUN_END status=ok", flush=True)
-#@if family in ("ctrl", "mcctrl", "linear")
+#@if family in ("ctrl", "mcctrl", "linear", "irl")
 {RECORDER}
 #@endif
 '''

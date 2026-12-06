@@ -21,9 +21,14 @@ sys.path.insert(0, str(ROOT / "tools"))
 from pc_plain import catalog, render   # noqa: E402
 from pc_wg02 import catalog as wg02_catalog   # noqa: E402
 import blocks_wg02 as BW                # noqa: E402
+import blocks_wg345 as B3               # noqa: E402
+from pc_wg345 import catalog as wg345_catalog   # noqa: E402
 import model_catalog as MC_            # noqa: E402
 
-ID_OF = {"Q-Network": "E01", "Deep SARSA (Q-Network SARSA)": "E02",
+ID_OF = {"QR-DQN": "E11", "IQN": "E12", "FQF": "E13", "SAC 2018 (V-network)": "F11", "GAE": "F05", "TNPG": "F06",
+         "TRPO": "F07", "ICM-PPO": "G01", "PPO-RND": "G02", "BC (Behavioral Cloning)": "H01", "DAgger": "H04",
+         "BC with TD3": "H03", "SQIL": "H13", "GAIL": "H08", "AIRL": "H09", "VAIL": "H11", "VAIRL": "H12",
+         "Q-Network": "E01", "Deep SARSA (Q-Network SARSA)": "E02",
          "Dynamics Model (1-step)": "W01", "Multi-step Prediction": "W02", "Model-based RL (random-shooting MPC)": "W03", "DQN NIPS2013": "E03", "DQN Nature2015": "E04", "Double DQN": "E05", "PER": "E07",
          "Dueling DQN": "E06", "Noisy Net": "E09", "C51": "E10", "n-step DQN": "E08", "DQN + n-step + PER": "E15",
          "Rainbow": "E14", "DQN + fD": "H16", "Rainbow + fD": "H17", "REINFORCE": "F01", "Actor-Critic": "F02",
@@ -49,14 +54,14 @@ GAMES = {
 
 V = dict(family="value", replay=True, target=True, double=False, per=False, dueling=False,
          noisy=False, c51=False, nstep=False, clip=False, dfd=False, bc=False, sarsa=False)
-O = dict(family="onpolicy", per=False, nstep=False, dfd=False, bc=False)
-A = dict(family="ac", algo="ddpg", per=False, nstep=False, bc=False, dfd=False)
+O = dict(family="onpolicy", per=False, nstep=False, dfd=False, bc=False, intrinsic="none", adv="none", method="")
+A = dict(family="ac", algo="ddpg", per=False, nstep=False, bc=False, dfd=False, bcstyle="qfilter")
 RB = dict(double=True, per=True, dueling=True, noisy=True, c51=True, nstep=True, clip=True)
 ALGOS = [   # (의사코드 이름, 파일 이름, 기능, 게임)
     ("Q-Network", "Q_Network", dict(V, replay=False, target=False), ["fl", "mc", "cp"]),
     ("Deep SARSA (Q-Network SARSA)", "Deep_SARSA", dict(V, replay=False, target=False, sarsa=True), ["fl", "mc", "cp"]),
-    ("DQN NIPS2013", "DQN_NIPS2013", dict(V, target=False), ["fl", "mc"]),
-    ("DQN Nature2015", "DQN_Nature2015", dict(V), ["fl", "mc"]),
+    ("DQN NIPS2013", "DQN_NIPS2013", dict(V, target=False), ["fl", "mc", "cp"]),
+    ("DQN Nature2015", "DQN_Nature2015", dict(V), ["fl", "mc", "cp"]),
     ("Double DQN", "Double_DQN", dict(V, double=True), ["mc"]),
     ("PER", "PER", dict(V, per=True), ["mc"]),
     ("Dueling DQN", "Dueling_DQN", dict(V, dueling=True, clip=True), ["mc"]),
@@ -67,19 +72,36 @@ ALGOS = [   # (의사코드 이름, 파일 이름, 기능, 게임)
     ("Rainbow", "Rainbow", dict(V, **RB), ["mc"]),
     ("DQN + fD", "DQN_fD", dict(V, nstep=True, per=True, dfd=True), ["mc"]),
     ("Rainbow + fD", "Rainbow_fD", dict(V, dfd=True, **RB), ["mc"]),
-    ("REINFORCE", "REINFORCE", dict(O, mode="reinforce"), ["fl", "mc", "mcc"]),
-    ("Actor-Critic", "Actor_Critic", dict(O, mode="ac"), ["fl", "mc", "mcc"]),
-    ("A2C", "A2C", dict(O, mode="a2c"), ["fl", "mc", "mcc"]),
-    ("PPO", "PPO", dict(O, mode="ppo"), ["fl", "mc", "mcc"]),
-    ("DDPG", "DDPG", dict(A), ["mcc"]),
-    ("TD3", "TD3", dict(A, algo="td3"), ["mcc"]),
-    ("SAC", "SAC", dict(A, algo="sac"), ["mcc"]),
+    ("REINFORCE", "REINFORCE", dict(O, mode="reinforce"), ["fl", "mc", "mcc", "cp"]),
+    ("Actor-Critic", "Actor_Critic", dict(O, mode="ac"), ["fl", "mc", "mcc", "cp"]),
+    ("A2C", "A2C", dict(O, mode="a2c"), ["fl", "mc", "mcc", "cp"]),
+    ("PPO", "PPO", dict(O, mode="ppo"), ["fl", "mc", "mcc", "cp", "ip", "hc"]),
+    ("DDPG", "DDPG", dict(A), ["mcc", "ip", "hc"]),
+    ("TD3", "TD3", dict(A, algo="td3"), ["mcc", "ip", "hc"]),
+    ("SAC", "SAC", dict(A, algo="sac"), ["mcc", "ip", "hc"]),
     ("BC (Q-filter)", "BC_Q_filter", dict(A, bc=True), ["mcc"]),
     ("DDPG + PER", "DDPG_PER", dict(A, per=True), ["mcc"]),
     ("DDPG + n-step", "DDPG_n_step", dict(A, nstep=True), ["mcc"]),
     ("DDPG + PER + n-step", "DDPG_PER_n_step", dict(A, per=True, nstep=True), ["mcc"]),
     ("DDPGfD", "DDPGfD", dict(A, per=True, nstep=True, dfd=True), ["mcc"]),
     ("TD3fD", "TD3fD", dict(A, algo="td3", per=True, nstep=True, dfd=True), ["mcc"]),
+    ("QR-DQN", "QR_DQN", dict(family="qdist", mode="qr", per=False, nstep=False, dfd=False, bc=False), ["mc"]),
+    ("IQN", "IQN", dict(family="qdist", mode="iqn", per=False, nstep=False, dfd=False, bc=False), ["mc"]),
+    ("FQF", "FQF", dict(family="qdist", mode="fqf", per=False, nstep=False, dfd=False, bc=False), ["mc"]),
+    ("SAC 2018 (V-network)", "SAC_2018", dict(family="sac18", algo="sac", per=False, nstep=False, dfd=False, bc=False), ["mcc", "ip", "hc"]),
+    ("GAE", "GAE", dict(O, mode="gae"), ["fl", "mcc", "cp", "ip", "hc"]),
+    ("TNPG", "TNPG", dict(O, mode="npg", method="tnpg"), ["fl", "mcc", "cp", "ip", "hc"]),
+    ("TRPO", "TRPO", dict(O, mode="npg", method="trpo"), ["fl", "mcc", "cp", "ip", "hc"]),
+    ("ICM-PPO", "ICM_PPO", dict(O, mode="ppo", intrinsic="icm"), ["mc", "mcc"]),
+    ("PPO-RND", "PPO_RND", dict(O, mode="ppo", intrinsic="rnd"), ["mc", "mcc"]),
+    ("BC (Behavioral Cloning)", "BC", dict(family="bcil", method="bc", per=False, nstep=False, dfd=False, bc=False), ["fl", "mcc"]),
+    ("DAgger", "DAgger", dict(family="bcil", method="dagger", per=False, nstep=False, dfd=False, bc=False), ["fl", "mcc"]),
+    ("BC with TD3", "BC_TD3", dict(A, algo="td3", bc=True, bcstyle="td3bc"), ["mcc"]),
+    ("SQIL", "SQIL", dict(family="sqil", dueling=False, noisy=False, c51=False, per=False, nstep=False, dfd=False, bc=True), ["mc"]),
+    ("GAIL", "GAIL", dict(O, mode="ppo", adv="gail", bc=True), ["mcc"]),
+    ("AIRL", "AIRL", dict(O, mode="ppo", adv="airl", bc=True), ["mcc"]),
+    ("VAIL", "VAIL", dict(O, mode="ppo", adv="vail", bc=True), ["mcc"]),
+    ("VAIRL", "VAIRL", dict(O, mode="ppo", adv="vairl", bc=True), ["mcc"]),
     ("Dynamics Model (1-step)", "Dynamics_Model", dict(family="dyn", method="one", per=False, nstep=False, dfd=False, bc=False), ["hc"]),
     ("Multi-step Prediction", "Multi_step_Prediction", dict(family="dyn", method="multi", per=False, nstep=False, dfd=False, bc=False), ["hc"]),
     ("Model-based RL (random-shooting MPC)", "MPC_Random_Shooting", dict(family="mpc", per=False, nstep=False, dfd=False, bc=False), ["cp", "hc"]),
@@ -101,11 +123,37 @@ CFG = {
                              entropy_weight=0.01, eval_interval=20_000, eval_episodes=10),
     ("onpolicy", "mcc"): dict(total_steps=1_000_000, hidden=64, lr_actor=3e-4, lr_critic=1e-3, gamma=0.99,
                               entropy_weight=0.01, eval_interval=20_000, eval_episodes=10),
+    ("qdist", "mc"): dict(total_steps=500_000, warmup=2000, hidden=128, lr=5e-4, gamma=0.99, batch_size=128,
+                          buffer_size=100_000, target_update=500, eps_start=1.0, eps_end=0.05, eps_decay_steps=100_000,
+                          eval_interval=10_000, eval_episodes=10, kappa=1.0),
+    ("sac18", "mcc"): dict(total_steps=300_000, warmup=2000, hidden=256, lr_actor=3e-4, lr_critic=3e-4, gamma=0.99,
+                           tau=0.005, batch_size=256, buffer_size=300_000, eval_interval=10_000, eval_episodes=10, alpha=0.2),
+    ("sac18", "ip"): dict(total_steps=200_000, warmup=5000, hidden=256, lr_actor=3e-4, lr_critic=3e-4, gamma=0.99,
+                          tau=0.005, batch_size=256, buffer_size=200_000, eval_interval=10_000, eval_episodes=5, alpha=0.2),
+    ("sac18", "hc"): dict(total_steps=1_000_000, warmup=10_000, hidden=256, lr_actor=3e-4, lr_critic=3e-4, gamma=0.99,
+                          tau=0.005, batch_size=256, buffer_size=1_000_000, eval_interval=20_000, eval_episodes=5, alpha=0.2),
+    ("bcil", "fl"): dict(total_steps=200, hidden=64, lr=1e-3, batch_size=64, expert_episodes=5, epochs=50,
+                         beta_decay=0.5, episodes_per_iter=5, eval_runs=100),
+    ("bcil", "mcc"): dict(total_steps=200, hidden=64, lr=1e-3, batch_size=64, expert_episodes=10, epochs=50,
+                          beta_decay=0.5, episodes_per_iter=5, eval_runs=100),
+    ("sqil", "mc"): dict(total_steps=500_000, warmup=2000, hidden=128, lr=5e-4, gamma=0.99, batch_size=128,
+                         buffer_size=100_000, target_update=500, eval_interval=10_000, eval_episodes=10, alpha=0.05,
+                         demo_episodes=10, demo_variant="x_start"),
     ("dyn", "hc"): dict(total_steps=50_000, hidden=256, lr=1e-3, epochs=20, batch_size=256, horizon=25, rollouts=20),
     ("mpc", "cp"): dict(total_steps=10_000, prefill=1000, hidden=200, lr=1e-3, horizon=15, candidates=256, gamma=0.99,
                         train_steps=300, train_every=500, batch_size=256),
     ("mpc", "hc"): dict(total_steps=25_000, prefill=5000, hidden=200, lr=1e-3, horizon=15, candidates=512, gamma=0.99,
                         train_steps=500, train_every=1000, batch_size=256),
+    ("onpolicy", "cp"): dict(total_steps=500_000, hidden=64, lr_actor=3e-4, lr_critic=1e-3, gamma=0.99,
+                             entropy_weight=0.01, eval_interval=10_000, eval_episodes=5),
+    ("onpolicy", "ip"): dict(total_steps=500_000, hidden=64, lr_actor=3e-4, lr_critic=1e-3, gamma=0.99,
+                             entropy_weight=0.0, eval_interval=10_000, eval_episodes=5),
+    ("onpolicy", "hc"): dict(total_steps=1_000_000, hidden=64, lr_actor=3e-4, lr_critic=1e-3, gamma=0.99,
+                             entropy_weight=0.0, eval_interval=20_000, eval_episodes=5),
+    ("ac", "ip"): dict(total_steps=200_000, warmup=5000, hidden=256, lr_actor=3e-4, lr_critic=3e-4, gamma=0.99,
+                       tau=0.005, batch_size=256, buffer_size=200_000, eval_interval=10_000, eval_episodes=5),
+    ("ac", "hc"): dict(total_steps=1_000_000, warmup=10_000, hidden=256, lr_actor=3e-4, lr_critic=3e-4, gamma=0.99,
+                       tau=0.005, batch_size=256, buffer_size=1_000_000, eval_interval=20_000, eval_episodes=5),
     ("ac", "mcc"): dict(total_steps=300_000, warmup=2000, hidden=256, lr_actor=3e-4, lr_critic=1e-3, gamma=0.99,
                         tau=0.005, batch_size=256, buffer_size=100_000, eval_interval=10_000, eval_episodes=10),
 }
@@ -161,7 +209,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 import torch.optim as optim
 #@if family == "onpolicy"
-from torch.distributions import Categorical, Normal
+from torch.distributions import Categorical, Normal, kl_divergence
 #@endif
 '''
 
@@ -482,7 +530,7 @@ def generate_demo(n_episodes, seed, variant):
                 right = v > 0
             else:
                 right = v >= 0
-#@if family == "value"
+#@if family in ("value", "sqil")
             a = 2 if right else 0                    # 0 왼쪽, 1 가만히, 2 오른쪽
 #@else
             a = np.array([1.0 if right else -1.0], dtype=np.float32)
@@ -892,7 +940,7 @@ ONP_NETS = '''
 # 신경망 정의 (의사코드 Input): actor π(a|s;θ), critic V(s;φ)
 # ======================================================================
 class Actor(nn.Module):
-#@if game == "mcc"
+#@if game in ("mcc", "ip", "hc")
     """연속 행동: Gaussian(평균 = 신경망 출력, 학습되는 log σ). 실행 때 행동 범위로 clip."""
 #@else
     """이산 행동: Categorical(logits = 신경망 출력)."""
@@ -901,7 +949,7 @@ class Actor(nn.Module):
     def __init__(self, obs_space, act_space, hidden):
         super().__init__()
         self.enc = ObsEncoder(obs_space)
-#@if game == "mcc"
+#@if game in ("mcc", "ip", "hc")
         out = int(act_space.shape[0])
         self.log_std = nn.Parameter(torch.zeros(out))
 #@else
@@ -912,21 +960,21 @@ class Actor(nn.Module):
 
     def dist(self, x):
         h = self.body(self.enc(x))
-#@if game == "mcc"
+#@if game in ("mcc", "ip", "hc")
         return Normal(h, self.log_std.exp().expand_as(h))
 #@else
         return Categorical(logits=h)
 #@endif
 
     def log_prob(self, d, a):
-#@if game == "mcc"
+#@if game in ("mcc", "ip", "hc")
         return d.log_prob(a).sum(-1)
 #@else
         return d.log_prob(a)
 #@endif
 
     def entropy(self, d):
-#@if game == "mcc"
+#@if game in ("mcc", "ip", "hc")
         return d.entropy().sum(-1)
 #@else
         return d.entropy()
@@ -942,7 +990,7 @@ class Critic(nn.Module):
 
     def forward(self, x):
         return self.body(self.enc(x)).squeeze(-1)
-#@if mode in ("a2c", "ppo")
+#@if mode in ("a2c", "ppo", "gae", "npg")
 
 
 def compute_returns(rew, term, end, v, v_next, gamma, lam=None):
@@ -963,7 +1011,7 @@ def compute_returns(rew, term, end, v, v_next, gamma, lam=None):
             adv[t], ret[t] = nxt_adv, nxt_adv + v[t]
     return adv, ret
 #@endif
-'''
+''' + B3.ONP_EXTRA_NETS + ''''''
 
 ONP_SETUP = '''
 
@@ -977,7 +1025,7 @@ def train(seed, total_steps, out_dir, device, name):
     env.action_space.seed(seed)
     device = pick_device(device)
     rec = Recorder(out_dir, name, seed)
-#@if game == "mcc"
+#@if game in ("mcc", "ip", "hc")
     act_dtype = torch.float32
     to_env = lambda a: np.clip(a, env.action_space.low, env.action_space.high).astype(np.float32)
 #@else
@@ -1002,7 +1050,7 @@ def train(seed, total_steps, out_dir, device, name):
     @torch.no_grad()
     def act_greedy(s_obs):
         d = actor.dist(to_t([s_obs], device))
-#@if game == "mcc"
+#@if game in ("mcc", "ip", "hc")
         return to_env(d.mean[0].cpu().numpy())
 #@else
         return to_env(d.probs.argmax(-1)[0].cpu().numpy())
@@ -1138,7 +1186,11 @@ ONP_LOOP = {
                 sb, s2b, ab = to_t(os_, device), to_t(s2s, device), to_t(np.asarray(as_), device, act_dtype)
                 with torch.no_grad():
                     v, v2 = critic(sb).cpu().numpy(), critic(s2b).cpu().numpy()
+#@if mode == "gae"
+                adv, ret = compute_returns(rs, ts, es, v, v2, gamma, cfg["gae_lambda"])
+#@else
                 adv, ret = compute_returns(rs, ts, es, v, v2, gamma)
+#@endif
                 adv, ret = to_t(adv, device), to_t(ret, device)
                 # [PC:critic_update] critic update
                 step_opt(opt_critic, critic, F.smooth_l1_loss(critic(sb), ret))
@@ -1156,7 +1208,7 @@ ONP_LOOP = {
             next_eval += cfg["eval_interval"]
 ''',
     "ppo": '''    L, K, mb, eps_clip, lam = cfg["rollout_len"], cfg["epochs"], cfg["minibatch"], cfg["clip"], cfg["gae_lambda"]
-    # [PC:memory] rollout storage
+''' + B3.PPO_PRE + '''    # [PC:memory] rollout storage
     rollout = []                                  # (s, a, r, s', terminated, episode_end)
     # [PC:counters] counters
     total_step = 0
@@ -1186,13 +1238,14 @@ ONP_LOOP = {
             if total_step >= next_eval:
                 rec.evaluate(act_greedy, total_step, cfg["eval_episodes"])
                 next_eval += cfg["eval_interval"]
-        # [PC:targets] GAE and returns; π_old
         os_, as_, rs, s2s, ts, es = zip(*rollout)
         sb, s2b, ab = to_t(os_, device), to_t(s2s, device), to_t(np.asarray(as_), device, act_dtype)
         with torch.no_grad():
-            v, v2 = critic(sb).cpu().numpy(), critic(s2b).cpu().numpy()
             logp_old = actor.log_prob(actor.dist(sb), ab)
-        adv, ret = compute_returns(rs, ts, es, v, v2, gamma, lam)
+''' + B3.PPO_MID + '''        # [PC:targets] GAE and returns; π_old
+        with torch.no_grad():
+            v, v2 = critic(sb).cpu().numpy(), critic(s2b).cpu().numpy()
+''' + B3.PPO_REWARD + '''        adv, ret = compute_returns(rs, ts, es, v, v2, gamma, lam)
         adv, ret = to_t(adv, device), to_t(ret, device)
         adv = (adv - adv.mean()) / (adv.std() + 1e-8)
         # [PC:for_j] epochs and minibatches
@@ -1206,7 +1259,7 @@ ONP_LOOP = {
                 step_opt(opt_actor, actor, -surr.mean() - beta_h * actor.entropy(d).mean())
                 # [PC:critic_update] critic update
                 step_opt(opt_critic, critic, ((critic(sb[idx]) - ret[idx]) ** 2).mean())
-        # [PC:end_for_j] clear rollout
+''' + B3.PPO_ICM_UPDATE + '''        # [PC:end_for_j] clear rollout
         rollout = []
 ''',
 }
@@ -1519,11 +1572,17 @@ if update_cnt % policy_delay == 0:
     actor_q = critics[0](s_, actor(s_))
     loss_actor = -(w_ * actor_q).mean()
 #@if bc
+#@if bcstyle == "td3bc"
+    pa = actor(ds)
+    lam_bc = cfg["alpha_bc"] / actor_q.abs().mean().detach()
+    loss_actor = -lam_bc * actor_q.mean() + ((pa - da) ** 2).sum(-1).mean()      # TD3+BC
+#@else
     pa = actor(ds)
     with torch.no_grad():
         keep = (critics[0](ds, da) > critics[0](ds, pa)).float()      # Q-filter
     loss_bc = (((pa - da) ** 2).sum(-1) * keep).sum() / keep.sum().clamp(min=1.0)
     loss_actor = cfg["lambda_pg"] * loss_actor + cfg["lambda_bc"] * loss_bc
+#@endif
 #@endif
     opt_actor.zero_grad()
     loss_actor.backward()
@@ -1630,8 +1689,22 @@ def make_cfg(family, game, feat):
             c.update(EXTRA["a2c"])
         if feat["mode"] == "ppo":
             c.update(EXTRA["ppo_fl" if game == "fl" else "ppo"])
-    elif family in ("dyn", "mpc"):
-        pass
+        if feat["mode"] == "gae":
+            c.update(rollout_len=128, gae_lambda=0.95)
+        if feat["mode"] == "npg":
+            c.update(rollout_len=1024 if game == "fl" else 2048, gae_lambda=0.97, max_kl=0.01, damping=0.1, cg_iters=10,
+                     ls_steps=10, ls_ratio=0.5, critic_epochs=5, minibatch=64)
+        if feat.get("intrinsic", "none") != "none":
+            c.update(lr_intrinsic=1e-3, int_coef=0.01 if feat["intrinsic"] == "icm" else 0.1, icm_beta=0.2)
+        if feat.get("adv", "none") != "none":
+            c.update(demo_episodes=10, hidden_disc=64, lr_disc=3e-4, disc_steps=5, disc_batch=256,
+                     info_constraint=0.5, beta_step=1e-3)
+    elif family in ("dyn", "mpc", "sac18", "bcil", "sqil"):
+        if family == "bcil" and feat["method"] == "dagger":
+            c["total_steps"] = 10
+    elif family == "qdist":
+        c.update({"qr": dict(n_quant=51), "iqn": dict(n_quant=8, n_target=8, k_select=32),
+                  "fqf": dict(n_quant=32, lr_fraction=2.5e-5, entropy_weight=1e-3)}[feat["mode"]])
     else:
         c.update(EXTRA[feat["algo"]])
         for k in ("per", "nstep", "bc"):
@@ -1639,6 +1712,8 @@ def make_cfg(family, game, feat):
                 c.update(EXTRA[k])
         if feat.get("dfd"):
             c.update(EXTRA["dfd_ac"])
+        if feat.get("bcstyle") == "td3bc":
+            c.update(alpha_bc=2.5)
     lines, items = ["CFG = dict("], list(c.items())
     for i in range(0, len(items), 4):
         lines.append("    " + ", ".join(f"{k}={v!r}" for k, v in items[i:i + 4]) + ",")
@@ -1665,7 +1740,16 @@ def build(num, title, stem, feat, game, cat):
     if family == "value":
         body += (BUFFERS if feat["replay"] else "") + VALUE_NETS + DEMO + value_train(feat)
     elif family == "onpolicy":
-        body += ONP_NETS + ONP_SETUP + ONP_LOOP[feat["mode"]] + ONP_END
+        loop = B3.NPG_LOOP if feat["mode"] == "npg" else ONP_LOOP["a2c" if feat["mode"] == "gae" else feat["mode"]]
+        body += ONP_NETS + (DEMO if feat.get("adv", "none") != "none" else "") + ONP_SETUP + loop + ONP_END
+    elif family == "qdist":
+        body += BUFFERS + B3.QDIST
+    elif family == "sac18":
+        body += BUFFERS + AC_NETS + B3.SAC18
+    elif family == "bcil":
+        body += B3.BCIL
+    elif family == "sqil":
+        body += BUFFERS + VALUE_NETS + DEMO + B3.SQIL
     elif family == "dyn":
         body += BW.DYN
     elif family == "mpc":
@@ -1680,7 +1764,7 @@ def build(num, title, stem, feat, game, cat):
 
 
 def main():
-    cat = {**catalog(), **wg02_catalog()}
+    cat = {**catalog(), **wg02_catalog(), **wg345_catalog()}
     for num, (title, stem, feat, games) in enumerate(ALGOS, 1):
         for game in games:
             game_name, fname, code, mid = build(num, title, stem, feat, game, cat)
@@ -1725,6 +1809,9 @@ TAB_ALGOS = [   # (의사코드 이름, ID, 파일 이름, 기능, 게임)
     ("Table Q-Learning (상태 구간화)", "D14", "Table_Q_Discretized", dict(family="ctrl", mode="q", disc=True), ["cp", "mc", "mcc", "acro", "pend"]),
     ("Linear Function Approximation (semi-gradient SARSA / Q)", "D17", "Linear_SARSA_Tile_Coding", dict(family="linear"), ["mc", "cp"]),
     ("MuJoCo 물리 기초", "W00", "MuJoCo_Basics", dict(family="mjbasic"), ["ip"]),
+    ("MaxEnt IRL", "H05", "MaxEnt_IRL", dict(family="irl", method="maxent"), ["fl"]),
+    ("MCE IRL", "H06", "MCE_IRL", dict(family="irl", method="mce"), ["fl"]),
+    ("RelEnt IRL", "H07", "RelEnt_IRL", dict(family="irl", method="relent"), ["fl"]),
 ]
 GAME_CFG = {   # 게임별 값 (구간화·타일 코딩·예산)
     ("disc", "cp"): dict(budget=3000, bins=[1, 6, 12, 12], obs_low=[-2.4, -3.0, -0.21, -3.5], obs_high=[2.4, 3.0, 0.21, 3.5]),
@@ -1740,6 +1827,8 @@ GAME_CFG = {   # 게임별 값 (구간화·타일 코딩·예산)
                            n_tilings=8, alpha=0.1, gamma=0.99, eps_start=0.1, eps_end=0.0, eps_decay_frac=0.5,
                            eval_every=100, eval_episodes=5),
     ("mjbasic", "ip"): dict(budget=1000, print_first=10),
+    ("irl", "fl"): dict(budget=200, eta=0.1, horizon=20, gamma=0.95, soft_iters=500, visit_steps=100, expert_episodes=5,
+                        baseline_trajectories=1000, l1=0.01, eval_runs=100),
 }
 CTRL_BASE = dict(alpha=0.1, gamma=0.99, eps_start=1.0, eps_end=0.01, eps_decay_frac=0.7, eval_every=100, eval_episodes=5)
 TAB_CFG = {
@@ -1755,14 +1844,14 @@ TAB_CFG = {
 }
 BUDGET_HELP = {"bandit": "steps per run", "brute": "maximum plan length L_max", "dp": "unused (DP runs to convergence)",
                "pred": "number of episodes", "mcctrl": "number of episodes", "ctrl": "number of episodes",
-               "linear": "number of episodes", "mjbasic": "number of environment steps"}
+               "linear": "number of episodes", "mjbasic": "number of environment steps", "irl": "number of IRL iterations"}
 
 
 def tab_cfg(feat, game):
     fam = feat["family"]
     if fam == "dp":
         c = dict(TAB_CFG["pe" if feat["method"] == "pe" else "dp"])
-    elif fam in ("linear", "mjbasic"):
+    elif fam in ("linear", "mjbasic", "irl"):
         c = dict(GAME_CFG[(fam, game)])
     elif fam in ("ctrl", "mcctrl"):
         c = dict(TAB_CFG["ctrl_fl8" if game == "fl8" else "ctrl_fl"])
@@ -1801,7 +1890,7 @@ def build_tab(title, mid, stem, feat, game, cat):
         consts += f'ENV_ID = "{env_id}"\nENV_KWARGS = {kwargs!r}\n'
     consts += "# 하이퍼파라미터 (budget = 이 알고리즘의 예산 단위, 실행 인자 --budget으로 바꿀 수 있음)\n" + tab_cfg(feat, game)
     body_tpl = {"bandit": BT.BANDIT, "brute": BT.BRUTE, "dp": BT.DP, "pred": BT.PRED, "mcctrl": BT.MCCTRL, "ctrl": BT.CTRL,
-                "linear": BW.LINEAR, "mjbasic": BW.MJBASIC}[feat["family"]]
+                "linear": BW.LINEAR, "mjbasic": BW.MJBASIC, "irl": B3.IRL}[feat["family"]]
     body = BT.TAB_IMPORTS + consts + utils + body_tpl + BT.TAB_MAIN.format(budget_help=BUDGET_HELP[feat["family"]])
     f = dict(feat, game=game, mode=feat.get("mode", ""), method=feat.get("method", ""), disc=feat.get("disc", False))
     code = preprocess(body, f, pc_text)
@@ -1810,7 +1899,7 @@ def build_tab(title, mid, stem, feat, game, cat):
 
 
 def main_tab():
-    cat = {**tab_catalog(), **wg02_catalog()}
+    cat = {**tab_catalog(), **wg02_catalog(), **wg345_catalog()}
     for title, mid, stem, feat, games in TAB_ALGOS:
         for game in games:
             game_name, fname, code = build_tab(title, mid, stem, feat, game, cat)

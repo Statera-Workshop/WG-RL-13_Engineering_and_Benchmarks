@@ -14,33 +14,33 @@ set WS=%BASE%\RL_WG
 set TOOLS=%WS%\WG-RL-13_Engineering_and_Benchmarks
 set SLOTS=4
 cd /d "%BASE%"
-echo %date% %time% WEEK_START>> wg_week_log.txt
+>>wg_week_log.txt echo %date% %time% WEEK_START
 
 call wg_test.bat WG-RL-01 10-14 %SLOTS%
-echo %date% %time% WG-RL-01 test rc=%errorlevel%>> wg_week_log.txt
+>>wg_week_log.txt echo %date% %time% WG-RL-01 test rc=%errorlevel%
 call wg_publish.bat WG-RL-01 v1.0
-echo %date% %time% WG-RL-01 publish rc=%errorlevel%>> wg_week_log.txt
+>>wg_week_log.txt echo %date% %time% WG-RL-01 publish rc=%errorlevel%
 
 if exist "%WS%\WG-RL-02_FuncApprox_and_ModelBased_Foundations\runs\Linear_SARSA_Tile_Coding_CartPole" rmdir /s /q "%WS%\WG-RL-02_FuncApprox_and_ModelBased_Foundations\runs\Linear_SARSA_Tile_Coding_CartPole"
 if exist "%TOOLS%\queues\WG-RL-02_FuncApprox_and_ModelBased_Foundations_s10-14_state" rmdir /s /q "%TOOLS%\queues\WG-RL-02_FuncApprox_and_ModelBased_Foundations_s10-14_state"
 call wg_test.bat WG-RL-02 10-14 %SLOTS%
-echo %date% %time% WG-RL-02 test rc=%errorlevel%>> wg_week_log.txt
+>>wg_week_log.txt echo %date% %time% WG-RL-02 test rc=%errorlevel%
 call wg_publish.bat WG-RL-02 v1.0
-echo %date% %time% WG-RL-02 publish rc=%errorlevel%>> wg_week_log.txt
+>>wg_week_log.txt echo %date% %time% WG-RL-02 publish rc=%errorlevel%
 
 call wg_publish.bat WG-RL-13 v1.0
-echo %date% %time% WG-RL-13 publish rc=%errorlevel%>> wg_week_log.txt
+>>wg_week_log.txt echo %date% %time% WG-RL-13 publish rc=%errorlevel%
 
 call wg_test.bat WG-RL-03 10-14 %SLOTS%
-echo %date% %time% WG-RL-03 report rc=%errorlevel%>> wg_week_log.txt
+>>wg_week_log.txt echo %date% %time% WG-RL-03 report rc=%errorlevel%
 call wg_test.bat WG-RL-05 10-14 %SLOTS%
-echo %date% %time% WG-RL-05 report rc=%errorlevel%>> wg_week_log.txt
+>>wg_week_log.txt echo %date% %time% WG-RL-05 report rc=%errorlevel%
 call wg_test.bat WG-RL-08 0-2 %SLOTS%
-echo %date% %time% WG-RL-08 tuning rc=%errorlevel%>> wg_week_log.txt
+>>wg_week_log.txt echo %date% %time% WG-RL-08 tuning rc=%errorlevel%
 call wg_test.bat WG-RL-08 10-14 %SLOTS%
-echo %date% %time% WG-RL-08 report rc=%errorlevel%>> wg_week_log.txt
+>>wg_week_log.txt echo %date% %time% WG-RL-08 report rc=%errorlevel%
 call wg_test.bat WG-RL-04 0-2 %SLOTS%
-echo %date% %time% WG-RL-04 tuning rc=%errorlevel%>> wg_week_log.txt
+>>wg_week_log.txt echo %date% %time% WG-RL-04 tuning rc=%errorlevel%
 call wg_test.bat WG-RL-04 10-14 %SLOTS%
-echo %date% %time% WG-RL-04 report rc=%errorlevel%>> wg_week_log.txt
-echo %date% %time% WEEK_END>> wg_week_log.txt
+>>wg_week_log.txt echo %date% %time% WG-RL-04 report rc=%errorlevel%
+>>wg_week_log.txt echo %date% %time% WEEK_END

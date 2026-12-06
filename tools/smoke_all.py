@@ -11,6 +11,8 @@ from pathlib import Path
 
 
 def smoke_args(src: str):
+    if "def run_episodes(policy" in src:       # BC·DAgger: 예산 = epoch / 반복 수
+        return ["--steps", "3"]
     if "class WorldModel" in src:              # MPC: prefill(최대 5000)을 넘겨 계획 episode까지
         return ["--steps", "6000"]
     if "--steps" in src:                       # 딥 RL: warm-up(2000)을 넘겨 갱신까지 실행
