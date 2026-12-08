@@ -123,7 +123,7 @@ SQIL = apply_ops(DQN, [
 
 # ---------------------------------------------------------------------- 역강화학습 (FrozenLake)
 IRL_IN = P("input", 0, "Input  : MDP model p (FrozenLake env.unwrapped.P), one-hot state features f(s), expert demonstrations D_E")
-EVAL_IRL = P("evaluate", 0, "Policy ← greedy value iteration on r_θ;  run it for 100 episodes (judgment)")
+EVAL_IRL = P("evaluate", 0, "Policy ← greedy value iteration on r_θ − max_{non-terminal s} r_θ(s) (reward is identified up to a constant);  run it for 100 episodes")
 MAXENT = [
     IRL_IN,
     P("params", 0, "Parameters : horizon T, learning rate η, iterations K"),

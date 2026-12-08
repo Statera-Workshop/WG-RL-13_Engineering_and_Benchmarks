@@ -990,7 +990,9 @@ def train(seed, budget, out_dir, name):
         theta += eta * (f_E - f_hat - lam * np.sign(theta))
 #@endif
     # [PC:evaluate] greedy policy on the learned reward, 100 episodes
-    policy = greedy_policy(feat @ theta)
+    r_learned = feat @ theta
+    r_plan = r_learned - r_learned[terminal == 0].max()   # 보상은 상수 차이까지만 정해짐: 비종료 상태 ≤ 0 (제자리 반복 이득 제거)
+    policy = greedy_policy(r_plan)
     total = 0
     for i in range(cfg["eval_runs"]):
         arrived, terminated, r = rollout(lambda s: int(policy[s]), seed + 10_000 + i)
