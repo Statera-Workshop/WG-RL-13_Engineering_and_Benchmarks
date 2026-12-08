@@ -22,10 +22,13 @@ from pc_plain import catalog, render   # noqa: E402
 from pc_wg02 import catalog as wg02_catalog   # noqa: E402
 import blocks_wg02 as BW                # noqa: E402
 import blocks_wg345 as B3               # noqa: E402
+import blocks_wg10 as B10               # noqa: E402
+from pc_wg10 import catalog as wg10_catalog   # noqa: E402
 from pc_wg345 import catalog as wg345_catalog   # noqa: E402
 import model_catalog as MC_            # noqa: E402
 
-ID_OF = {"QR-DQN": "E11", "IQN": "E12", "FQF": "E13", "SAC 2018 (V-network)": "F11", "GAE": "F05", "TNPG": "F06",
+ID_OF = {"POMDP DQN": "L01", "DRQN Stack": "L03", "DRQN": "L02", "DRQN Stored State": "L04", "R2D2": "L05", "R2D3": "M05",
+         "QR-DQN": "E11", "IQN": "E12", "FQF": "E13", "SAC 2018 (V-network)": "F11", "GAE": "F05", "TNPG": "F06",
          "TRPO": "F07", "ICM-PPO": "G01", "PPO-RND": "G02", "BC (Behavioral Cloning)": "H01", "DAgger": "H04",
          "BC with TD3": "H03", "SQIL": "H13", "GAIL": "H08", "AIRL": "H09", "VAIL": "H11", "VAIRL": "H12",
          "Q-Network": "E01", "Deep SARSA (Q-Network SARSA)": "E02",
@@ -48,6 +51,8 @@ GAMES = {
     "acro": ("Acrobot", "Acrobot-v1", {}),
     "pend": ("Pendulum", "Pendulum-v1", {}),
     "taxi": ("Taxi", "Taxi-v4", {}),
+    "mcpo": ("MountainCarNoVelocity", "MountainCar-v0", {}),
+    "cppo": ("CartPoleNoVelocity", "CartPole-v1", {}),
     "mc": ("MountainCar", "MountainCar-v0", {}),
     "mcc": ("MountainCarContinuous", "MountainCarContinuous-v0", {}),
 }
@@ -102,6 +107,12 @@ ALGOS = [   # (의사코드 이름, 파일 이름, 기능, 게임)
     ("AIRL", "AIRL", dict(O, mode="ppo", adv="airl", bc=True), ["mcc"]),
     ("VAIL", "VAIL", dict(O, mode="ppo", adv="vail", bc=True), ["mcc"]),
     ("VAIRL", "VAIRL", dict(O, mode="ppo", adv="vairl", bc=True), ["mcc"]),
+    ("POMDP DQN", "POMDP_DQN", dict(V, pomdp=True, stack=1), ["mcpo", "cppo"]),
+    ("DRQN Stack", "DRQN_Stack", dict(V, pomdp=True, stack=4), ["mcpo", "cppo"]),
+    ("DRQN", "DRQN", dict(family="rdqn", mode="drqn", pomdp=True, stack=1, per=False, nstep=False, dfd=False, bc=False), ["mcpo", "cppo"]),
+    ("DRQN Stored State", "DRQN_Stored_State", dict(family="rdqn", mode="stored", pomdp=True, stack=1, per=False, nstep=False, dfd=False, bc=False), ["mcpo", "cppo"]),
+    ("R2D2", "R2D2", dict(family="rdqn", mode="r2d2", pomdp=True, stack=1, per=False, nstep=False, dfd=False, bc=False), ["mcpo", "cppo"]),
+    ("R2D3", "R2D3", dict(family="rdqn", mode="r2d3", pomdp=True, stack=1, per=False, nstep=False, dfd=False, bc=False), ["mcpo"]),
     ("Dynamics Model (1-step)", "Dynamics_Model", dict(family="dyn", method="one", per=False, nstep=False, dfd=False, bc=False), ["hc"]),
     ("Multi-step Prediction", "Multi_step_Prediction", dict(family="dyn", method="multi", per=False, nstep=False, dfd=False, bc=False), ["hc"]),
     ("Model-based RL (random-shooting MPC)", "MPC_Random_Shooting", dict(family="mpc", per=False, nstep=False, dfd=False, bc=False), ["cp", "hc"]),
@@ -114,6 +125,12 @@ CFG = {
     ("value", "cp"): dict(total_steps=100_000, warmup=1000, hidden=128, lr=5e-4, gamma=0.99, batch_size=64,
                           buffer_size=100_000, target_update=500, eps_start=1.0, eps_end=0.05, eps_decay_steps=20_000,
                           eval_interval=5000, eval_episodes=5),
+    ("value", "mcpo"): dict(total_steps=500_000, warmup=2000, hidden=128, lr=5e-4, gamma=0.99, batch_size=128,
+                            buffer_size=100_000, target_update=500, eps_start=1.0, eps_end=0.05, eps_decay_steps=100_000,
+                            eval_interval=10_000, eval_episodes=10),
+    ("value", "cppo"): dict(total_steps=200_000, warmup=1000, hidden=128, lr=5e-4, gamma=0.99, batch_size=64,
+                            buffer_size=100_000, target_update=500, eps_start=1.0, eps_end=0.05, eps_decay_steps=20_000,
+                            eval_interval=5000, eval_episodes=5),
     ("value", "mc"): dict(total_steps=500_000, warmup=2000, hidden=128, lr=5e-4, gamma=0.99, batch_size=128,
                           buffer_size=100_000, target_update=500, eps_start=1.0, eps_end=0.05, eps_decay_steps=100_000,
                           eval_interval=10_000, eval_episodes=10),
@@ -123,6 +140,12 @@ CFG = {
                              entropy_weight=0.01, eval_interval=20_000, eval_episodes=10),
     ("onpolicy", "mcc"): dict(total_steps=1_000_000, hidden=64, lr_actor=3e-4, lr_critic=1e-3, gamma=0.99,
                               entropy_weight=0.01, eval_interval=20_000, eval_episodes=10),
+    ("rdqn", "mcpo"): dict(total_steps=500_000, warmup=5000, hidden=64, lr=5e-4, gamma=0.99, batch_size=32, seq_len=16,
+                           buffer_size=200_000, target_update=500, eps_start=1.0, eps_end=0.05, eps_decay_steps=100_000,
+                           train_freq=4, eval_interval=10_000, eval_episodes=5),
+    ("rdqn", "cppo"): dict(total_steps=200_000, warmup=5000, hidden=64, lr=5e-4, gamma=0.99, batch_size=32, seq_len=16,
+                           buffer_size=200_000, target_update=500, eps_start=1.0, eps_end=0.05, eps_decay_steps=50_000,
+                           train_freq=4, eval_interval=10_000, eval_episodes=5),
     ("qdist", "mc"): dict(total_steps=500_000, warmup=2000, hidden=128, lr=5e-4, gamma=0.99, batch_size=128,
                           buffer_size=100_000, target_update=500, eps_start=1.0, eps_end=0.05, eps_decay_steps=100_000,
                           eval_interval=10_000, eval_episodes=10, kappa=1.0),
@@ -218,8 +241,12 @@ UTILS = '''
 # ======================================================================
 # 공통 도구 (의사코드 밖): 환경, 시드, 장치, 성공 판정, 관측 인코더, 기록·판정
 # ======================================================================
+#@if pomdp
+{POMDP_ENV}
+#@else
 def make_env():
     return gym.make(ENV_ID, **ENV_KWARGS)
+#@endif
 
 
 def seed_everything(seed):
@@ -243,7 +270,7 @@ def is_success(terminated, reward):
 #@if game in ("fl", "fl8")
     """FrozenLake: 구멍에 빠져도 terminated이므로 보상 > 0(목표 도착)일 때만 성공."""
     return bool(terminated and reward > 0)
-#@elif game in ("cp", "ip")
+#@elif game in ("cp", "ip", "cppo")
     """CartPole·InvertedPendulum: 쓰러지면 terminated → 시간 끝까지 버티면(terminated 아님) 성공."""
     return not bool(terminated)
 #@elif game in ("pend", "hc")
@@ -1702,6 +1729,11 @@ def make_cfg(family, game, feat):
     elif family in ("dyn", "mpc", "sac18", "bcil", "sqil"):
         if family == "bcil" and feat["method"] == "dagger":
             c["total_steps"] = 10
+    elif family == "rdqn":
+        if feat["mode"] in ("r2d2", "r2d3"):
+            c.update(burn_in=8, n_step=3, eta=0.9, per_alpha=0.6)
+        if feat["mode"] == "r2d3":
+            c.update(demo_episodes=20, demo_ratio=0.25)
     elif family == "qdist":
         c.update({"qr": dict(n_quant=51), "iqn": dict(n_quant=8, n_target=8, k_select=32),
                   "fqf": dict(n_quant=32, lr_fraction=2.5e-5, entropy_weight=1e-3)}[feat["mode"]])
@@ -1736,12 +1768,17 @@ def build(num, title, stem, feat, game, cat):
                          update_note=update_note, pseudocode="\n".join(pc_lines))
     consts = (f'\n\nNAME = "{run}"\nENV_ID = "{env_id}"\nENV_KWARGS = {kwargs!r}\n'
               + "# 하이퍼파라미터 (total_steps = 환경 step 예산, warm-up 포함)\n" + make_cfg(family, game, feat))
+    if feat.get("pomdp"):
+        keep = {"mcpo": [0], "cppo": [0, 2]}[game]
+        consts += f"\nOBS_KEEP = {keep}          # 남기는 관측 차원 (속도 제외)\nSTACK = {feat.get('stack', 1)}                 # 최근 관측을 쌓는 개수\n"
     body = IMPORTS + consts + UTILS
     if family == "value":
         body += (BUFFERS if feat["replay"] else "") + VALUE_NETS + DEMO + value_train(feat)
     elif family == "onpolicy":
         loop = B3.NPG_LOOP if feat["mode"] == "npg" else ONP_LOOP["a2c" if feat["mode"] == "gae" else feat["mode"]]
         body += ONP_NETS + (DEMO if feat.get("adv", "none") != "none" else "") + ONP_SETUP + loop + ONP_END
+    elif family == "rdqn":
+        body += B10.RDQN
     elif family == "qdist":
         body += BUFFERS + B3.QDIST
     elif family == "sac18":
@@ -1757,14 +1794,14 @@ def build(num, title, stem, feat, game, cat):
     else:
         body += BUFFERS + AC_NETS + DEMO + ac_train(feat)
     body += MAIN.format(device="cpu" if family == "onpolicy" else "auto")
-    f = dict(feat, game=game)
-    code = preprocess(body, f, pc_text).replace("{SUP}", ", support" if feat.get("c51") else "")
+    f = dict(feat, game=game, pomdp=feat.get("pomdp", False))
+    code = preprocess(body, f, pc_text).replace("{SUP}", ", support" if feat.get("c51") else "").replace("{POMDP_ENV}", B10.POMDP_ENV)
     code = re.sub(r"\n{4,}", "\n\n\n", head + code) + "\n"
     return game_name, fname, code, mid
 
 
 def main():
-    cat = {**catalog(), **wg02_catalog(), **wg345_catalog()}
+    cat = {**catalog(), **wg02_catalog(), **wg345_catalog(), **wg10_catalog()}
     for num, (title, stem, feat, games) in enumerate(ALGOS, 1):
         for game in games:
             game_name, fname, code, mid = build(num, title, stem, feat, game, cat)

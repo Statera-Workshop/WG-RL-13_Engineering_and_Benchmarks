@@ -1,6 +1,7 @@
 @echo off
 rem ======================================================================
-rem  wg_publish.bat <repo> [tag]      e.g.  wg_publish.bat WG-RL-01 v1.0
+rem  wg_publish.bat <repo> [tag] [level]   e.g.  wg_publish.bat WG-RL-01 v1.0
+rem    level: report (default, needs results/summary.csv) or smoke (code-first release)
 rem  Runs the release check (report level). If it passes:
 rem    first time : git init + commit + create Statera-Workshop/<folder> on GitHub (gh CLI) + push
 rem    afterwards : commit + push
@@ -14,6 +15,8 @@ set TOOLS=%WS%\WG-RL-13_Engineering_and_Benchmarks
 set ORG=Statera-Workshop
 set REPO=%~1
 set TAG=%~2
+set LEVEL=%~3
+if "%LEVEL%"=="" set LEVEL=report
 if "%REPO%"=="" goto :usage
 set RDIR=
 for /d %%D in ("%WS%\%REPO%_*") do set RDIR=%%~fD
@@ -22,7 +25,7 @@ for %%N in ("%RDIR%") do set RNAME=%%~nxN
 
 cd /d "%TOOLS%"
 if /i "%REPO%"=="WG-RL-13" goto :git
-python tools\release_check.py %REPO% --level report
+python tools\release_check.py %REPO% --level %LEVEL%
 if errorlevel 1 goto :notready
 
 :git
