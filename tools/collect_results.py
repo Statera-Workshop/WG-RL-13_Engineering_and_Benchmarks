@@ -10,6 +10,7 @@ from pathlib import Path
 
 KEYS = ["solved", "solved_episode", "final_mean", "final_std", "eval_last", "greedy_success_rate", "final_rmse", "V_start",
         "final_avg_reward", "final_pct_optimal", "plan_length", "evaluated", "sweeps", "wall_sec"]
+OFFLINE_KEYS = ["random_return", "rule_return", "data_return", "offline_return", "bc_return", "normalized", "bc_normalized"]
 
 
 def main():
@@ -25,7 +26,7 @@ def main():
         s = json.loads(p.read_text(encoding="utf-8"))
         if not lo <= s["seed"] <= hi:
             continue
-        rows.append({"name": s["name"], "seed": s["seed"], **{k: s.get(k, "") for k in KEYS}})
+        rows.append({"name": s["name"], "seed": s["seed"], **{k: s.get(k, "") for k in KEYS + OFFLINE_KEYS}})
         png = p.parent / "curve.png"
         if report and png.exists():
             dst = repo / "results" / "curves" / f"{s['name']}_seed{s['seed']}.png"
@@ -33,8 +34,9 @@ def main():
             shutil.copy2(png, dst)
     out = repo / "results" / "summary.csv" if report else repo / "runs" / f"_tuning_s{a.seeds}.csv"
     out.parent.mkdir(parents=True, exist_ok=True)
+    extra = [k for k in OFFLINE_KEYS if any(r[k] != "" for r in rows)]     # 오프라인 저장소에만 있는 열
     with open(out, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, ["name", "seed"] + KEYS)
+        w = csv.DictWriter(f, ["name", "seed"] + KEYS + extra, extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
     print(f"RESULTS_END ok={len(rows) > 0} rows={len(rows)} -> {out}")

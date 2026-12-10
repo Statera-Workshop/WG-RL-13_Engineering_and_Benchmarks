@@ -61,12 +61,16 @@ def results_table(repo: Path):
         ep = mean([float(r["solved_episode"]) for r in solved if r["solved_episode"]])
         fm = mean([float(r["final_mean"]) for r in rs if r["final_mean"]])
         other = []
-        for k in ("final_avg_reward", "final_pct_optimal", "final_rmse", "greedy_success_rate", "V_start", "plan_length"):
+        for k in ("final_avg_reward", "final_pct_optimal", "final_rmse", "greedy_success_rate", "V_start", "plan_length",
+                  "normalized", "bc_normalized", "bc_return", "rule_return"):
             v = mean([float(r[k]) for r in rs if r.get(k)])
             if v is not None:
                 other.append(f"{k} {v:.4g}")
         out.append(f"| {name} | {len(rs)} | {f'{len(solved)}/{len(judged)}' if judged else '-'} | "
                    f"{f'{ep:.0f}' if ep is not None else '-'} | {f'{fm:.3f}' if fm is not None else '-'} | {', '.join(other) or '-'} |")
+    if any("bc_normalized" in r for rs in by.values() for r in rs):
+        out += ["", "Offline runs: `normalized` = 100 (return − random policy) / (rule policy − random policy) on the same dataset; "
+                "`bc_normalized` is the behavior-cloning baseline trained on the same dataset and evaluated with the same seeds."]
     return out + ["", "Source: results/summary.csv; curves: results/curves/", ""]
 
 
@@ -110,7 +114,11 @@ def build(ws_dir: Path, excel: Path, repo_id: str):
           "- `# [PC] ...` comments inside `train()` are the matching pseudocode lines, in pseudocode order.",
           "- Only `terminated` ends the bootstrap target; time-limit truncation (`truncated`) bootstraps. The seed is given at the first reset only.",
           "- Judgment: 100-episode moving average of training returns >= the Gymnasium `reward_threshold` (FrozenLake uses `is_slippery=False`).",
-          "- The files are generated from shared blocks by `tools/build_single.py` in WG-RL-13; edit the generator, not the files.", "",
+          "- The files are generated from shared blocks by `tools/build_single.py` in WG-RL-13; edit the generator, not the files.",
+          *(["- Offline RL files: each run first collects a fixed dataset (random, rule and noisy-rule episodes, one third each) and then "
+             "learns from it only; the environment is used for evaluation only, `--steps` counts gradient steps, and the judgment uses the "
+             "final evaluation episodes. A behavior-cloning baseline on the same dataset is stored with every run."] if repo_id == "WG-RL-09" else []),
+          "",
           "## Pseudocode", "", "One indentation level = 4 spaces; ◀ marks a line changed relative to the parent algorithm.", ""]
     for m in models:
         if files.get(m["ID"]):

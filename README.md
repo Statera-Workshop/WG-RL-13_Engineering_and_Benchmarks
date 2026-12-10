@@ -7,7 +7,7 @@ Generator, test and release tools, and the model list for the working-group repo
 | Path | Purpose |
 |---|---|
 | `tools/build_single.py` | Shared code blocks → one standalone file per algorithm and environment (`../WG-RL-xx_*/<Environment>/<ID>_<Algorithm>.py`) |
-| `tools/blocks_tabular.py`, `tools/blocks_wg02.py` | Templates: bandits, search, DP, MC/TD, control, tile coding, dynamics models, MPC |
+| `tools/blocks_tabular.py`, `tools/blocks_wg02.py`, `tools/blocks_wg345.py`, `tools/blocks_wg10.py`, `tools/blocks_wg09.py` | Templates: bandits, search, DP, MC/TD, control, tile coding, dynamics models, MPC, distributional, imitation, recurrent, offline RL and Decision Transformer |
 | `tools/pseudocode/` | Plain pseudocode definitions (no line numbers) |
 | `tools/check_pc_order.py` | Every `# [PC]` comment matches a pseudocode line, in order |
 | `tools/smoke_all.py` | Runs every file with a small budget (output redirected, default console encoding) |

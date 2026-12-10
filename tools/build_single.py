@@ -23,6 +23,8 @@ from pc_wg02 import catalog as wg02_catalog   # noqa: E402
 import blocks_wg02 as BW                # noqa: E402
 import blocks_wg345 as B3               # noqa: E402
 import blocks_wg10 as B10               # noqa: E402
+import blocks_wg09 as B9                # noqa: E402
+from pc_wg09 import catalog as wg09_catalog   # noqa: E402
 from pc_wg10 import catalog as wg10_catalog   # noqa: E402
 from pc_wg345 import catalog as wg345_catalog   # noqa: E402
 import model_catalog as MC_            # noqa: E402
@@ -36,7 +38,9 @@ ID_OF = {"POMDP DQN": "L01", "DRQN Stack": "L03", "DRQN": "L02", "DRQN Stored St
          "Dueling DQN": "E06", "Noisy Net": "E09", "C51": "E10", "n-step DQN": "E08", "DQN + n-step + PER": "E15",
          "Rainbow": "E14", "DQN + fD": "H16", "Rainbow + fD": "H17", "REINFORCE": "F01", "Actor-Critic": "F02",
          "A2C": "F03", "PPO": "F08", "DDPG": "F09", "TD3": "F10", "SAC": "F12", "BC (Q-filter)": "H02",
-         "DDPG + PER": "F13", "DDPG + n-step": "F14", "DDPG + PER + n-step": "F15", "DDPGfD": "H14", "TD3fD": "H15"}
+         "DDPG + PER": "F13", "DDPG + n-step": "F14", "DDPG + PER + n-step": "F15", "DDPGfD": "H14", "TD3fD": "H15",
+         "BCQ": "J01", "Discrete BCQ": "J02", "CQL": "J03", "CRR": "J04", "EDAC": "J05", "MCQ": "J06", "PLAS": "J07",
+         "PRDC": "J08", "IQL (Implicit Q-Learning)": "J09", "Decision Transformer": "L06"}
 REPO_DIR = {r[0]: f"{r[0]}_{r[1]}" for r in MC_.REPOS}
 
 
@@ -62,6 +66,7 @@ V = dict(family="value", replay=True, target=True, double=False, per=False, duel
 O = dict(family="onpolicy", per=False, nstep=False, dfd=False, bc=False, intrinsic="none", adv="none", method="")
 A = dict(family="ac", algo="ddpg", per=False, nstep=False, bc=False, dfd=False, bcstyle="qfilter")
 RB = dict(double=True, per=True, dueling=True, noisy=True, c51=True, nstep=True, clip=True)
+OFF = dict(family="offline", per=False, nstep=False, dfd=False, bc=False)
 ALGOS = [   # (의사코드 이름, 파일 이름, 기능, 게임)
     ("Q-Network", "Q_Network", dict(V, replay=False, target=False), ["fl", "mc", "cp"]),
     ("Deep SARSA (Q-Network SARSA)", "Deep_SARSA", dict(V, replay=False, target=False, sarsa=True), ["fl", "mc", "cp"]),
@@ -116,6 +121,17 @@ ALGOS = [   # (의사코드 이름, 파일 이름, 기능, 게임)
     ("Dynamics Model (1-step)", "Dynamics_Model", dict(family="dyn", method="one", per=False, nstep=False, dfd=False, bc=False), ["hc"]),
     ("Multi-step Prediction", "Multi_step_Prediction", dict(family="dyn", method="multi", per=False, nstep=False, dfd=False, bc=False), ["hc"]),
     ("Model-based RL (random-shooting MPC)", "MPC_Random_Shooting", dict(family="mpc", per=False, nstep=False, dfd=False, bc=False), ["cp", "hc"]),
+    # WG-RL-09 오프라인 RL (1차) + WG-RL-10 Decision Transformer: 같은 고정 데이터셋 생성기
+    ("BCQ", "BCQ", dict(OFF, method="bcq"), ["mcc", "hc"]),
+    ("Discrete BCQ", "Discrete_BCQ", dict(OFF, method="dbcq"), ["fl", "mc"]),
+    ("CQL", "CQL", dict(OFF, method="cql"), ["mcc", "hc"]),
+    ("CRR", "CRR", dict(OFF, method="crr"), ["mcc", "hc"]),
+    ("EDAC", "EDAC", dict(OFF, method="edac"), ["mcc", "hc"]),
+    ("MCQ", "MCQ", dict(OFF, method="mcq"), ["mcc", "hc"]),
+    ("PLAS", "PLAS", dict(OFF, method="plas"), ["mcc", "hc"]),
+    ("PRDC", "PRDC", dict(OFF, method="prdc"), ["mcc", "hc"]),
+    ("IQL (Implicit Q-Learning)", "IQL", dict(OFF, method="iql"), ["mcc", "hc"]),
+    ("Decision Transformer", "Decision_Transformer", dict(OFF, method="dt"), ["mc", "mcc"]),
 ]
 
 CFG = {
@@ -180,6 +196,31 @@ CFG = {
     ("ac", "mcc"): dict(total_steps=300_000, warmup=2000, hidden=256, lr_actor=3e-4, lr_critic=1e-3, gamma=0.99,
                         tau=0.005, batch_size=256, buffer_size=100_000, eval_interval=10_000, eval_episodes=10),
 }
+OFF_BASE = dict(batch_size=256, gamma=0.99, tau=0.005, hidden=256)
+CFG.update({   # 오프라인: total_steps = gradient step 수, data_episodes = 고정 데이터셋 episode 수 (무작위·규칙·잡음 규칙 1/3씩)
+    ("offline", "mcc"): dict(total_steps=50_000, **OFF_BASE, data_episodes=90, noise_sigma=0.5, eval_interval=5000,
+                             eval_episodes=5, eval_runs=100, bc_steps=10_000),
+    ("offline", "hc"): dict(total_steps=200_000, **OFF_BASE, data_episodes=60, noise_sigma=0.3, eval_interval=20_000,
+                            eval_episodes=3, eval_runs=10, bc_steps=20_000),
+    ("offline", "mc"): dict(total_steps=50_000, **OFF_BASE, data_episodes=90, noise_eps=0.3, eval_interval=5000,
+                            eval_episodes=5, eval_runs=100, bc_steps=10_000),
+    ("offline", "fl"): dict(total_steps=20_000, **dict(OFF_BASE, hidden=64), data_episodes=300, noise_eps=0.3,
+                            eval_interval=2000, eval_episodes=10, eval_runs=100, bc_steps=5000),
+})
+OFF_EXTRA = {
+    "bcq": dict(lr=1e-3, phi=0.05, n_sample=10, lambda_q=0.75),
+    "dbcq": dict(lr=1e-3, bcq_threshold=0.3, target_update=1000),
+    "cql": dict(lr_actor=1e-4, lr_critic=3e-4, alpha_cql=5.0, n_sample=10),
+    "crr": dict(lr_actor=3e-4, lr_critic=3e-4, n_sample=4, beta=1.0, w_max=20.0),
+    "edac": dict(lr_actor=3e-4, lr_critic=3e-4, n_critics=10, eta=1.0),
+    "mcq": dict(lr_actor=3e-4, lr_critic=3e-4, lambda_in=0.9, n_sample=10),
+    "plas": dict(lr_actor=1e-4, lr_critic=1e-3, max_latent=2.0, vae_steps=20_000, lambda_q=1.0, policy_delay=2),
+    "prdc": dict(lr_actor=3e-4, lr_critic=3e-4, beta=2.0, alpha_q=2.5, policy_delay=2, target_noise=0.2, target_noise_clip=0.5),
+    "iql": dict(lr_actor=3e-4, lr_critic=3e-4, expectile=0.7, beta=3.0, w_max=100.0),
+    "dt": dict(total_steps=30_000, batch_size=64, lr=1e-4, context=20, d_model=128, n_layer=3, n_head=1, return_scale=100.0),
+}
+DT_TARGET = {"mc": -100.0, "mcc": 95.0}   # 목표 반환 R_target: 데이터셋 규칙 정책(약 −113 / 92)보다 조금 높게
+
 EXTRA = {   # 기능별로 CFG에 더하는 값
     "per": dict(per_alpha=0.6, per_beta0=0.4),
     "nstep": dict(n_step=3),
@@ -1734,6 +1775,12 @@ def make_cfg(family, game, feat):
             c.update(burn_in=8, n_step=3, eta=0.9, per_alpha=0.6)
         if feat["mode"] == "r2d3":
             c.update(demo_episodes=20, demo_ratio=0.25)
+    elif family == "offline":
+        c.update(OFF_EXTRA[feat["method"]])
+        if feat["method"] == "plas" and game == "hc":
+            c["vae_steps"] = 50_000
+        if feat["method"] == "dt":
+            c["target_return"] = DT_TARGET[game]
     elif family == "qdist":
         c.update({"qr": dict(n_quant=51), "iqn": dict(n_quant=8, n_target=8, k_select=32),
                   "fqf": dict(n_quant=32, lr_fraction=2.5e-5, entropy_weight=1e-3)}[feat["mode"]])
@@ -1787,6 +1834,8 @@ def build(num, title, stem, feat, game, cat):
         body += B3.BCIL
     elif family == "sqil":
         body += BUFFERS + VALUE_NETS + DEMO + B3.SQIL
+    elif family == "offline":
+        body += B9.OFFLINE
     elif family == "dyn":
         body += BW.DYN
     elif family == "mpc":
@@ -1796,12 +1845,17 @@ def build(num, title, stem, feat, game, cat):
     body += MAIN.format(device="cpu" if family == "onpolicy" else "auto")
     f = dict(feat, game=game, pomdp=feat.get("pomdp", False))
     code = preprocess(body, f, pc_text).replace("{SUP}", ", support" if feat.get("c51") else "").replace("{POMDP_ENV}", B10.POMDP_ENV)
+    if family == "offline":
+        head = head.replace("시드는 첫 reset에만 준다. 판정 = 학습 episode 100개 이동 평균 >= reward_threshold.",
+                            "학습은 고정 데이터셋 D만 쓰고 환경은 평가에만 쓴다. 판정 = 최종 평가 episode의 평균 반환\n"
+                            "           (100개 이상이면 reward_threshold 판정). summary.json에 BC 기준선과 정규화 점수를 함께 저장.")
+        head = head.replace("결과: runs/", "예산 --steps = gradient step 수, 결과: runs/")
     code = re.sub(r"\n{4,}", "\n\n\n", head + code) + "\n"
     return game_name, fname, code, mid
 
 
 def main():
-    cat = {**catalog(), **wg02_catalog(), **wg345_catalog(), **wg10_catalog()}
+    cat = {**catalog(), **wg02_catalog(), **wg345_catalog(), **wg10_catalog(), **wg09_catalog()}
     for num, (title, stem, feat, games) in enumerate(ALGOS, 1):
         for game in games:
             game_name, fname, code, mid = build(num, title, stem, feat, game, cat)

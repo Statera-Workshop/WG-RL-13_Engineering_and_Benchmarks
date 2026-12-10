@@ -79,6 +79,8 @@ pip install openpyxl
 - 큐는 `QUEUE_END done` 줄로 끝을 확인한다. 실패 작업은 `queues\<큐>_state\<이름>.fail`과 `.log`를 본다.
 - 같은 시드의 결과 폴더가 있으면 단일 파일이 실행을 건너뛴다(중단 후 다시 돌려도 이어서 진행).
 - GPU 작업은 큐에 한 번에 하나(`--slots 1`), CPU 작업(표 기반, on-policy, MPE2)은 `--slots 3~5`.
+- 오프라인 RL(WG-RL-09, L06): `--steps`는 gradient step 수다. 학습 전에 고정 데이터셋(무작위·규칙·잡음 섞은 규칙 정책 episode 1/3씩)을 시드마다 모으고,
+  환경은 평가에만 쓴다. 판정은 최종 평가 episode 평균(100개면 reward_threshold 판정). `--steps` ≤ 5000이면 데이터·평가를 줄인 빠른 점검이다.
 
 ## 4. 저장소별 관문 (L2·L3)
 
@@ -89,7 +91,7 @@ pip install openpyxl
 | WG-RL-03·04·05·08 | FrozenLake 판: 판정 통과 ≥ 4/5. MountainCar(Cont): 통과 여부와 첫 성공 step을 결과로 기록(통과 요구 없음 — 탐색 난이도가 연구 결과) |
 | WG-RL-06 | 세계 모델: CartPole 판정 통과(475) ≥ 3/5, HalfCheetah·Breakout은 같은 예산의 model-free 기준선(SAC/PPO/DQN)과 곡선 비교 |
 | WG-RL-07 | MPE2 simple_spread: 무작위 정책 대비 팀 보상 개선, 독립 학습(IQL) 기준선과 비교 |
-| WG-RL-09 | 같은 오프라인 데이터셋에서 BC 기준선과 비교, 데이터 수집 정책 성능 대비 비율 기록 |
+| WG-RL-09 | 같은 오프라인 데이터셋에서 BC 기준선과 비교, 데이터 수집 정책 성능 대비 비율 기록. 각 파일이 summary.json에 `normalized`(100·(반환 − 무작위)/(규칙 − 무작위))와 같은 데이터·같은 평가 시드의 `bc_normalized`를 함께 남긴다 |
 | WG-RL-10 | 속도를 가린 환경에서 POMDP DQN(L01)보다 나은지, 완전 관측 DQN과의 차이 |
 | WG-RL-11 | 단일 프로세스 판과 같은 env step에서 벽시계 시간·성능 비교 (Linux 2 GPU) |
 | WG-RL-12 | 학습에 쓰지 않은 FrozenLake 지도(과제)에서 적응 속도 |
